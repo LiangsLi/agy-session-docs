@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 import { annotateGitStatus } from './lib/git-status.mjs';
-import { loadPrefs, savePrefs } from './lib/prefs.mjs';
+import { DEFAULT_EXCLUDE_PATTERNS, loadPrefs, savePrefs } from './lib/prefs.mjs';
 import { scanSessionFiles } from './lib/session-scanner.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -119,6 +119,7 @@ export function createHandlers({ appDataDir = null, prefsPath = undefined } = {}
       workspaceRoots: scan.workspaceRoots,
       files: annotated,
       prefs,
+      defaultExcludePatterns: [...DEFAULT_EXCLUDE_PATTERNS],
       scannedAt: Date.now(),
     };
   };
@@ -173,9 +174,13 @@ export function createHandlers({ appDataDir = null, prefsPath = undefined } = {}
   };
 
   return {
-    getHealth: () => ({ ok: true, version: '0.1.0' }),
-    getPrefs: () => ({ ok: true, prefs: loadPrefs(prefsPath) }),
-    updatePrefs: (data) => ({ ok: true, prefs: savePrefs(data, prefsPath) }),
+    getHealth: () => ({ ok: true, version: '0.2.0' }),
+    getPrefs: () => ({ ok: true, prefs: loadPrefs(prefsPath), defaultExcludePatterns: [...DEFAULT_EXCLUDE_PATTERNS] }),
+    updatePrefs: (data) => ({
+      ok: true,
+      prefs: savePrefs(data, prefsPath),
+      defaultExcludePatterns: [...DEFAULT_EXCLUDE_PATTERNS],
+    }),
     getSessionFiles,
     previewFile,
     revealFile,
@@ -210,17 +215,17 @@ export async function startStandaloneServer({
     }
 
     if (req.method === 'GET' && url.pathname === '/') {
-      res.writeHead(200, { 'Content-Type': MIME_MAP['.html'] });
+      res.writeHead(200, { 'Content-Type': MIME_MAP['.html'], 'Cache-Control': 'no-store' });
       res.end(readStatic('index.html'));
       return;
     }
     if (req.method === 'GET' && url.pathname === '/app.js') {
-      res.writeHead(200, { 'Content-Type': MIME_MAP['.js'] });
+      res.writeHead(200, { 'Content-Type': MIME_MAP['.js'], 'Cache-Control': 'no-store' });
       res.end(readStatic('app.js'));
       return;
     }
     if (req.method === 'GET' && url.pathname === '/styles.css') {
-      res.writeHead(200, { 'Content-Type': MIME_MAP['.css'] });
+      res.writeHead(200, { 'Content-Type': MIME_MAP['.css'], 'Cache-Control': 'no-store' });
       res.end(readStatic('styles.css'));
       return;
     }
@@ -296,9 +301,10 @@ async function startWithSidecarSdk() {
       headers: { 'Cache-Control': 'no-store' },
     });
 
-  app.page('/', () => new Response(readStatic('index.html'), { contentType: MIME_MAP['.html'] }));
-  app.page('/app.js', () => new Response(readStatic('app.js'), { contentType: MIME_MAP['.js'] }));
-  app.page('/styles.css', () => new Response(readStatic('styles.css'), { contentType: MIME_MAP['.css'] }));
+  const noCacheHeaders = { 'Cache-Control': 'no-store' };
+  app.page('/', () => new Response(readStatic('index.html'), { contentType: MIME_MAP['.html'], headers: noCacheHeaders }));
+  app.page('/app.js', () => new Response(readStatic('app.js'), { contentType: MIME_MAP['.js'], headers: noCacheHeaders }));
+  app.page('/styles.css', () => new Response(readStatic('styles.css'), { contentType: MIME_MAP['.css'], headers: noCacheHeaders }));
 
   app.api('/api/health', () => jsonRes(handlers.getHealth()), 'GET');
   app.api(

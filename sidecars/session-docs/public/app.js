@@ -3,6 +3,34 @@
   const HTML_EXTS = new Set(['.html', '.htm']);
   const MD_HTML_EXTS = new Set([...MD_EXTS, ...HTML_EXTS]);
 
+  const FALLBACK_EXCLUDE_PATTERNS = [
+    'README*',
+    'CONTRIBUTING*',
+    'CONTRIBUTOR*',
+    'CHANGELOG*',
+    'HISTORY*',
+    'RELEASES*',
+    'LICENSE*',
+    'COPYING*',
+    'NOTICE*',
+    'SECURITY*',
+    'CODE_OF_CONDUCT*',
+    'SUPPORT*',
+    'GOVERNANCE*',
+    'MAINTAINERS*',
+    'AUTHORS*',
+    'PULL_REQUEST_TEMPLATE*',
+    'ISSUE_TEMPLATE*',
+    'SKILL.md',
+    'AGENTS.md',
+    'CLAUDE.md',
+    'GEMINI.md',
+    'CODEX.md',
+    'CURSOR.md',
+    'COPILOT.md',
+    '.github/*',
+  ];
+
   const I18N = {
     zh: {
       title: 'Session Docs',
@@ -16,9 +44,11 @@
       gitUncommitted: '未提交',
       gitCommitted: '已提交',
       gitNonGit: '非Git/产物',
-      srcAll: '全部涉及',
       srcGenerated: '仅生成/修改',
       srcCreated: '仅新建',
+      srcAll: '全部涉及',
+      excludeMetaChip: '排除元文件',
+      excludeMetaTooltip: '排除 README / CONTRIBUTING / CHANGELOG / SKILL.md / AGENTS.md 等常见仓库与 Agent 规则文件（可在设置中自定义）',
       sortRecent: '最近涉及',
       sortTurn: '按轮次',
       sortName: '按文件名',
@@ -50,6 +80,9 @@
       customExtLabel: '自定义扩展名（逗号或空格分隔）',
       defaultGitLabel: '默认 Git 状态筛选',
       defaultSourceLabel: '默认来源筛选',
+      excludeMetaLabel: '默认排除常见非文档类元文件（README / SKILL 等）',
+      excludePatternsLabel: '排除规则（支持 * 通配符，逗号或换行分隔）',
+      resetExclude: '恢复默认',
       includeArtifactsLabel: '包含当前会话 Artifacts（brain 目录）',
       showMissingLabel: '显示已删除的文件记录',
       langLabel: '界面语言',
@@ -64,7 +97,9 @@
       emptyAllTitle: '本会话暂无涉及的文件',
       emptyAllDesc: '当模型新建、修改或读取文档后，这里会自动更新。',
       emptyFilteredTitle: '当前筛选条件下没有匹配文档',
-      emptyFilteredDesc: (total) => `本会话共有 ${total} 个文件，可切换上方文件类型或 Git 状态筛选。`,
+      emptyFilteredDesc: (total) => `本会话共有 ${total} 个文件，可切换上方筛选条件查看。`,
+      showExcludedMeta: (n) => `显示被排除的元文件 (${n})`,
+      includeReadFiles: '包含纯读取文件',
       resetFilters: '显示全部文件',
       switchToMdHtml: '切换 MD + HTML',
       justNow: '刚刚',
@@ -85,9 +120,11 @@
       gitUncommitted: 'Uncommitted',
       gitCommitted: 'Committed',
       gitNonGit: 'Non-Git / Artifacts',
-      srcAll: 'All Touched',
       srcGenerated: 'Generated / Edited',
       srcCreated: 'Created Only',
+      srcAll: 'All Touched',
+      excludeMetaChip: 'Hide Meta',
+      excludeMetaTooltip: 'Exclude repo boilerplate & agent rule files like README*, CONTRIBUTING*, CHANGELOG*, SKILL.md, AGENTS.md (configurable in Settings)',
       sortRecent: 'Most Recent',
       sortTurn: 'By Turn',
       sortName: 'By Name',
@@ -119,6 +156,9 @@
       customExtLabel: 'Custom Extensions (comma or space separated)',
       defaultGitLabel: 'Default Git Status',
       defaultSourceLabel: 'Default Source Filter',
+      excludeMetaLabel: 'Exclude common meta/boilerplate files by default (README, SKILL, etc.)',
+      excludePatternsLabel: 'Exclude patterns (* wildcard supported, comma or newline separated)',
+      resetExclude: 'Reset Defaults',
       includeArtifactsLabel: 'Include Session Artifacts (brain folder)',
       showMissingLabel: 'Show deleted file entries',
       langLabel: 'Language',
@@ -133,7 +173,9 @@
       emptyAllTitle: 'No files touched in this session yet',
       emptyAllDesc: 'Files created, edited, or read by the agent will appear here automatically.',
       emptyFilteredTitle: 'No documents match current filters',
-      emptyFilteredDesc: (total) => `${total} total file(s) in this session. Try switching file type or Git status filters.`,
+      emptyFilteredDesc: (total) => `${total} total file(s) in this session. Try adjusting the filters above.`,
+      showExcludedMeta: (n) => `Show hidden meta files (${n})`,
+      includeReadFiles: 'Include Read-Only Files',
       resetFilters: 'Show All Files',
       switchToMdHtml: 'Switch to MD + HTML',
       justNow: 'Just now',
@@ -148,11 +190,14 @@
     conversationId: '',
     workspaceUris: [],
     allFiles: [],
+    defaultExcludePatterns: [...FALLBACK_EXCLUDE_PATTERNS],
     prefs: {
       defaultTypePreset: 'markdown',
       customExtensions: ['.md', '.mdx', '.markdown', '.html', '.htm'],
       defaultGitFilter: 'all',
-      defaultSourceFilter: 'all',
+      defaultSourceFilter: 'generated',
+      excludeMetaFiles: true,
+      excludePatterns: [...FALLBACK_EXCLUDE_PATTERNS],
       includeBrainArtifacts: true,
       showMissingFiles: false,
       sortBy: 'recent',
@@ -160,7 +205,8 @@
     },
     typeFilter: 'markdown',
     gitFilter: 'all',
-    sourceFilter: 'all',
+    sourceFilter: 'generated',
+    excludeMeta: true,
     sortBy: 'recent',
     query: '',
     initializedFromPrefs: false,
@@ -206,6 +252,37 @@
     return data;
   }
 
+  function matchesExcludePattern(file, patterns) {
+    if (!file || !Array.isArray(patterns) || patterns.length === 0) return false;
+    const name = String(file.name || '').toLowerCase();
+    const displayPath = [file.displayDir, file.name]
+      .filter((s) => s && s !== '.')
+      .join('/')
+      .replace(/\\/g, '/')
+      .toLowerCase();
+    const fullPath = String(file.path || '').replace(/\\/g, '/').toLowerCase();
+
+    for (const rawPat of patterns) {
+      if (typeof rawPat !== 'string' || !rawPat.trim()) continue;
+      const pat = rawPat.trim().replace(/\\/g, '/').toLowerCase();
+      const escaped = pat
+        .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+        .replace(/\*/g, '.*');
+      if (pat.includes('/')) {
+        const re = new RegExp(`(?:^|/)${escaped}$`);
+        if (re.test(displayPath) || re.test(fullPath)) return true;
+      } else {
+        const re = new RegExp(`^${escaped}$`);
+        if (re.test(name)) return true;
+      }
+    }
+    return false;
+  }
+
+  function isExcludedByMeta(file) {
+    return matchesExcludePattern(file, state.prefs.excludePatterns || []);
+  }
+
   function matchesType(file, preset) {
     const ext = (file.ext || '').toLowerCase();
     if (preset === 'all') return true;
@@ -249,15 +326,20 @@
     return state.allFiles.filter((f) => f.exists);
   }
 
-  function getFilteredFiles() {
+  function getActiveFilesWithoutMetaFilter() {
     const base = getBaseFiles();
-    const list = base.filter(
+    return base.filter(
       (f) =>
         matchesType(f, state.typeFilter) &&
         matchesGit(f, state.gitFilter) &&
         matchesSource(f, state.sourceFilter) &&
         matchesQuery(f, state.query)
     );
+  }
+
+  function getFilteredFiles() {
+    const preMeta = getActiveFilesWithoutMetaFilter();
+    const list = state.excludeMeta ? preMeta.filter((f) => !isExcludedByMeta(f)) : preMeta;
 
     const sorted = [...list];
     if (state.sortBy === 'name') {
@@ -456,8 +538,11 @@
 
   function renderFilters() {
     const base = getBaseFiles();
-    const bySourceAndQuery = base.filter(
-      (f) => matchesSource(f, state.sourceFilter) && matchesQuery(f, state.query)
+    const bySourceQueryMeta = base.filter(
+      (f) =>
+        matchesSource(f, state.sourceFilter) &&
+        matchesQuery(f, state.query) &&
+        (!state.excludeMeta || !isExcludedByMeta(f))
     );
 
     const typeItems = [
@@ -471,7 +556,7 @@
     const typeContainer = $('type-filters');
     typeContainer.innerHTML = '';
     for (const item of typeItems) {
-      const count = bySourceAndQuery.filter(
+      const count = bySourceQueryMeta.filter(
         (f) => matchesType(f, item.id) && matchesGit(f, state.gitFilter)
       ).length;
       const btn = document.createElement('button');
@@ -485,7 +570,7 @@
       typeContainer.appendChild(btn);
     }
 
-    const byTypeSourceQuery = bySourceAndQuery.filter((f) => matchesType(f, state.typeFilter));
+    const byTypeSourceQueryMeta = bySourceQueryMeta.filter((f) => matchesType(f, state.typeFilter));
     const gitItems = [
       { id: 'all', label: t('gitAll') },
       { id: 'uncommitted', label: t('gitUncommitted') },
@@ -496,7 +581,7 @@
     const gitContainer = $('git-filters');
     gitContainer.innerHTML = '';
     for (const item of gitItems) {
-      const count = byTypeSourceQuery.filter((f) => matchesGit(f, item.id)).length;
+      const count = byTypeSourceQueryMeta.filter((f) => matchesGit(f, item.id)).length;
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `chip${state.gitFilter === item.id ? ' active' : ''}`;
@@ -509,9 +594,9 @@
     }
 
     const srcItems = [
-      { id: 'all', label: t('srcAll') },
       { id: 'generated', label: t('srcGenerated') },
       { id: 'created', label: t('srcCreated') },
+      { id: 'all', label: t('srcAll') },
     ];
     const srcContainer = $('source-filters');
     srcContainer.innerHTML = '';
@@ -526,6 +611,20 @@
       });
       srcContainer.appendChild(btn);
     }
+
+    const hiddenMetaCount = getActiveFilesWithoutMetaFilter().filter((f) => isExcludedByMeta(f)).length;
+    const metaBtn = document.createElement('button');
+    metaBtn.type = 'button';
+    metaBtn.className = `chip compact meta-toggle${state.excludeMeta ? ' active' : ''}`;
+    metaBtn.title = t('excludeMetaTooltip');
+    metaBtn.innerHTML =
+      `<span>${escapeHtml(t('excludeMetaChip'))}</span>` +
+      (hiddenMetaCount > 0 ? `<span class="chip-count">${state.excludeMeta ? `-${hiddenMetaCount}` : hiddenMetaCount}</span>` : '');
+    metaBtn.addEventListener('click', () => {
+      state.excludeMeta = !state.excludeMeta;
+      render();
+    });
+    srcContainer.appendChild(metaBtn);
 
     $('sort-select').value = state.sortBy;
   }
@@ -620,7 +719,10 @@
   function renderList() {
     const container = $('file-list');
     const base = getBaseFiles();
+    const preMeta = getActiveFilesWithoutMetaFilter();
     const filtered = getFilteredFiles();
+    const hiddenMetaCount = state.excludeMeta ? preMeta.length - filtered.length : 0;
+
     $('count-badge').textContent = `${filtered.length} / ${base.length}`;
 
     if (!state.conversationId) {
@@ -642,15 +744,39 @@
     }
 
     if (filtered.length === 0) {
+      const actionBtns = [];
+      if (hiddenMetaCount > 0) {
+        actionBtns.push(`<button id="btn-empty-unhide-meta" class="text-btn">${escapeHtml(t('showExcludedMeta', hiddenMetaCount))}</button>`);
+      }
+      if (state.sourceFilter !== 'all') {
+        actionBtns.push(`<button id="btn-empty-include-read" class="text-btn">${escapeHtml(t('includeReadFiles'))}</button>`);
+      }
+      if (state.typeFilter === 'markdown') {
+        actionBtns.push(`<button id="btn-empty-mdhtml" class="text-btn">${escapeHtml(t('switchToMdHtml'))}</button>`);
+      }
+      actionBtns.push(`<button id="btn-empty-reset" class="text-btn">${escapeHtml(t('resetFilters'))}</button>`);
+
       container.innerHTML = `
         <div class="empty-state">
           <div class="empty-title">${escapeHtml(t('emptyFilteredTitle'))}</div>
           <div class="empty-desc">${escapeHtml(t('emptyFilteredDesc', base.length))}</div>
-          <div class="empty-actions">
-            ${state.typeFilter === 'markdown' ? `<button id="btn-empty-mdhtml" class="text-btn">${escapeHtml(t('switchToMdHtml'))}</button>` : ''}
-            <button id="btn-empty-reset" class="text-btn">${escapeHtml(t('resetFilters'))}</button>
-          </div>
+          <div class="empty-actions" style="flex-wrap:wrap;justify-content:center;">${actionBtns.join('')}</div>
         </div>`;
+
+      const unhideBtn = $('btn-empty-unhide-meta');
+      if (unhideBtn) {
+        unhideBtn.addEventListener('click', () => {
+          state.excludeMeta = false;
+          render();
+        });
+      }
+      const incReadBtn = $('btn-empty-include-read');
+      if (incReadBtn) {
+        incReadBtn.addEventListener('click', () => {
+          state.sourceFilter = 'all';
+          render();
+        });
+      }
       const mdHtmlBtn = $('btn-empty-mdhtml');
       if (mdHtmlBtn) {
         mdHtmlBtn.addEventListener('click', () => {
@@ -662,6 +788,7 @@
         state.typeFilter = 'all';
         state.gitFilter = 'all';
         state.sourceFilter = 'all';
+        state.excludeMeta = false;
         state.query = '';
         $('search-input').value = '';
         render();
@@ -736,6 +863,8 @@
     $('pref-custom-ext').value = (state.prefs.customExtensions || []).join(', ');
     $('pref-default-git').value = state.prefs.defaultGitFilter;
     $('pref-default-source').value = state.prefs.defaultSourceFilter;
+    $('pref-exclude-meta').checked = Boolean(state.prefs.excludeMetaFiles);
+    $('pref-exclude-patterns').value = (state.prefs.excludePatterns || []).join('\n');
     $('pref-include-artifacts').checked = Boolean(state.prefs.includeBrainArtifacts);
     $('pref-show-missing').checked = Boolean(state.prefs.showMissingFiles);
     $('pref-lang').value = state.prefs.lang || 'auto';
@@ -748,6 +877,8 @@
       customExtensions: $('pref-custom-ext').value,
       defaultGitFilter: $('pref-default-git').value,
       defaultSourceFilter: $('pref-default-source').value,
+      excludeMetaFiles: $('pref-exclude-meta').checked,
+      excludePatterns: $('pref-exclude-patterns').value,
       includeBrainArtifacts: $('pref-include-artifacts').checked,
       showMissingFiles: $('pref-show-missing').checked,
       sortBy: state.sortBy,
@@ -759,6 +890,7 @@
       state.typeFilter = state.prefs.defaultTypePreset;
       state.gitFilter = state.prefs.defaultGitFilter;
       state.sourceFilter = state.prefs.defaultSourceFilter;
+      state.excludeMeta = Boolean(state.prefs.excludeMetaFiles);
       $('settings-drawer').classList.add('hidden');
       showToast(t('saved'));
       await refresh(true);
@@ -779,12 +911,17 @@
         workspaceUris: state.workspaceUris,
       });
       state.allFiles = Array.isArray(res.files) ? res.files : [];
+      if (Array.isArray(res.defaultExcludePatterns)) {
+        state.defaultExcludePatterns = res.defaultExcludePatterns;
+      }
       if (res.prefs) {
         state.prefs = res.prefs;
         if (!state.initializedFromPrefs) {
           state.typeFilter = state.prefs.defaultTypePreset || 'markdown';
           state.gitFilter = state.prefs.defaultGitFilter || 'all';
-          state.sourceFilter = state.prefs.defaultSourceFilter || 'all';
+          state.sourceFilter = state.prefs.defaultSourceFilter || 'generated';
+          state.excludeMeta =
+            typeof state.prefs.excludeMetaFiles === 'boolean' ? state.prefs.excludeMetaFiles : true;
           state.sortBy = state.prefs.sortBy || 'recent';
           state.initializedFromPrefs = true;
         }
@@ -803,6 +940,9 @@
     $('btn-settings').addEventListener('click', openSettings);
     $('btn-close-settings').addEventListener('click', () => $('settings-drawer').classList.add('hidden'));
     $('btn-save-settings').addEventListener('click', saveSettings);
+    $('btn-reset-exclude').addEventListener('click', () => {
+      $('pref-exclude-patterns').value = state.defaultExcludePatterns.join('\n');
+    });
 
     $('btn-close-preview').addEventListener('click', () => {
       $('preview-drawer').classList.add('hidden');
@@ -841,7 +981,12 @@
           $('search-input').value = '';
           render();
         }
-      } else if (e.key === '/' && document.activeElement !== $('search-input') && $('settings-drawer').classList.contains('hidden')) {
+      } else if (
+        e.key === '/' &&
+        document.activeElement !== $('search-input') &&
+        $('settings-drawer').classList.contains('hidden') &&
+        document.activeElement?.tagName !== 'TEXTAREA'
+      ) {
         e.preventDefault();
         $('search-input').focus();
       }

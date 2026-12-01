@@ -6,7 +6,15 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { annotateGitStatus, clearGitRootCache } from '../sidecars/session-docs/lib/git-status.mjs';
-import { DEFAULT_PREFS, loadPrefs, normalizeExtensions, savePrefs } from '../sidecars/session-docs/lib/prefs.mjs';
+import {
+  DEFAULT_EXCLUDE_PATTERNS,
+  DEFAULT_PREFS,
+  loadPrefs,
+  matchesExcludePattern,
+  normalizeExcludePatterns,
+  normalizeExtensions,
+  savePrefs,
+} from '../sidecars/session-docs/lib/prefs.mjs';
 import { clearTranscriptCache, scanSessionFiles } from '../sidecars/session-docs/lib/session-scanner.mjs';
 import { startStandaloneServer } from '../sidecars/session-docs/main.mjs';
 
@@ -28,26 +36,57 @@ function git(args, cwd) {
   });
 }
 
-test('prefs: defaults to markdown and normalizes custom extensions', () => {
+test('prefs: defaults to markdown + generated + excludeMetaFiles, and normalizes custom patterns', () => {
   const dir = makeTempDir('sd-prefs-');
   try {
     const prefsPath = join(dir, 'prefs.json');
     const initial = loadPrefs(prefsPath);
     assert.equal(initial.defaultTypePreset, 'markdown');
+    assert.equal(initial.defaultSourceFilter, 'generated');
+    assert.equal(initial.excludeMetaFiles, true);
+    assert.deepEqual(initial.excludePatterns, DEFAULT_EXCLUDE_PATTERNS);
     assert.deepEqual(initial.customExtensions, DEFAULT_PREFS.customExtensions);
 
     assert.deepEqual(normalizeExtensions('md, HTML, .txt md .rst'), ['.md', '.html', '.txt', '.rst']);
+    assert.deepEqual(normalizeExcludePatterns('README*\nSKILL.md, readme*\n# comment\n.github/*'), [
+      'README*',
+      'SKILL.md',
+      '.github/*',
+    ]);
+    assert.deepEqual(normalizeExcludePatterns(''), []);
+
+    // Verify wildcard pattern matching for common repo/agent boilerplate files
+    assert.equal(matchesExcludePattern({ name: 'README.md', displayDir: '.', path: '/repo/README.md' }, DEFAULT_EXCLUDE_PATTERNS), true);
+    assert.equal(matchesExcludePattern({ name: 'README.zh-CN.md', displayDir: 'docs', path: '/repo/docs/README.zh-CN.md' }, DEFAULT_EXCLUDE_PATTERNS), true);
+    assert.equal(matchesExcludePattern({ name: 'CONTRIBUTING.md', displayDir: '.', path: '/repo/CONTRIBUTING.md' }, DEFAULT_EXCLUDE_PATTERNS), true);
+    assert.equal(matchesExcludePattern({ name: 'CONTRIBUTORS.md', displayDir: '.', path: '/repo/CONTRIBUTORS.md' }, DEFAULT_EXCLUDE_PATTERNS), true);
+    assert.equal(matchesExcludePattern({ name: 'CHANGELOG.md', displayDir: '.', path: '/repo/CHANGELOG.md' }, DEFAULT_EXCLUDE_PATTERNS), true);
+    assert.equal(matchesExcludePattern({ name: 'SKILL.md', displayDir: 'skills/demo', path: '/repo/skills/demo/SKILL.md' }, DEFAULT_EXCLUDE_PATTERNS), true);
+    assert.equal(matchesExcludePattern({ name: 'AGENTS.md', displayDir: 'rules', path: '/repo/rules/AGENTS.md' }, DEFAULT_EXCLUDE_PATTERNS), true);
+    assert.equal(matchesExcludePattern({ name: 'CLAUDE.md', displayDir: '.', path: '/repo/CLAUDE.md' }, DEFAULT_EXCLUDE_PATTERNS), true);
+    assert.equal(matchesExcludePattern({ name: 'pull_request_template.md', displayDir: '.github', path: '/repo/.github/pull_request_template.md' }, DEFAULT_EXCLUDE_PATTERNS), true);
+    assert.equal(matchesExcludePattern({ name: 'bug_report.md', displayDir: '.github/ISSUE_TEMPLATE', path: '/repo/.github/ISSUE_TEMPLATE/bug_report.md' }, DEFAULT_EXCLUDE_PATTERNS), true);
+
+    // Real working docs must NOT be excluded by default
+    assert.equal(matchesExcludePattern({ name: 'architecture-design.md', displayDir: 'docs', path: '/repo/docs/architecture-design.md' }, DEFAULT_EXCLUDE_PATTERNS), false);
+    assert.equal(matchesExcludePattern({ name: 'implementation_plan.md', displayDir: 'artifacts', path: '/brain/implementation_plan.md' }, DEFAULT_EXCLUDE_PATTERNS), false);
 
     const updated = savePrefs(
       {
         defaultTypePreset: 'md_html',
         customExtensions: 'md, html, txt',
         defaultGitFilter: 'uncommitted',
+        defaultSourceFilter: 'all',
+        excludeMetaFiles: false,
+        excludePatterns: 'README*\ndraft-*',
       },
       prefsPath
     );
     assert.equal(updated.defaultTypePreset, 'md_html');
     assert.equal(updated.defaultGitFilter, 'uncommitted');
+    assert.equal(updated.defaultSourceFilter, 'all');
+    assert.equal(updated.excludeMetaFiles, false);
+    assert.deepEqual(updated.excludePatterns, ['README*', 'draft-*']);
     assert.deepEqual(updated.customExtensions, ['.md', '.html', '.txt']);
 
     const reloaded = loadPrefs(prefsPath);

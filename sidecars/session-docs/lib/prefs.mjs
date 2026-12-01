@@ -2,11 +2,43 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
+export const DEFAULT_EXCLUDE_PATTERNS = Object.freeze([
+  // Repository metadata & governance docs
+  'README*',
+  'CONTRIBUTING*',
+  'CONTRIBUTOR*',
+  'CHANGELOG*',
+  'HISTORY*',
+  'RELEASES*',
+  'LICENSE*',
+  'COPYING*',
+  'NOTICE*',
+  'SECURITY*',
+  'CODE_OF_CONDUCT*',
+  'SUPPORT*',
+  'GOVERNANCE*',
+  'MAINTAINERS*',
+  'AUTHORS*',
+  'PULL_REQUEST_TEMPLATE*',
+  'ISSUE_TEMPLATE*',
+  // AI coding agent instructions, rules & skills
+  'SKILL.md',
+  'AGENTS.md',
+  'CLAUDE.md',
+  'GEMINI.md',
+  'CODEX.md',
+  'CURSOR.md',
+  'COPILOT.md',
+  '.github/*',
+]);
+
 export const DEFAULT_PREFS = Object.freeze({
   defaultTypePreset: 'markdown',
   customExtensions: ['.md', '.mdx', '.markdown', '.html', '.htm'],
   defaultGitFilter: 'all',
-  defaultSourceFilter: 'all',
+  defaultSourceFilter: 'generated',
+  excludeMetaFiles: true,
+  excludePatterns: [...DEFAULT_EXCLUDE_PATTERNS],
   includeBrainArtifacts: true,
   showMissingFiles: false,
   sortBy: 'recent',
@@ -42,6 +74,64 @@ export function normalizeExtensions(input) {
   return normalized.length > 0 ? normalized : [...DEFAULT_PREFS.customExtensions];
 }
 
+export function normalizeExcludePatterns(input) {
+  if (input === undefined || input === null) {
+    return [...DEFAULT_EXCLUDE_PATTERNS];
+  }
+  const rawList = Array.isArray(input)
+    ? input
+    : typeof input === 'string'
+      ? input.split(/[\r\n,;]+/)
+      : [];
+
+  const normalized = [];
+  const seen = new Set();
+  for (const raw of rawList) {
+    if (typeof raw !== 'string') continue;
+    const pat = raw.trim();
+    if (!pat || pat.startsWith('#') || pat.length > 120) continue;
+    const key = pat.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      normalized.push(pat);
+    }
+  }
+  return normalized;
+}
+
+/**
+ * Matches a file against wildcard patterns (case-insensitive).
+ * - Patterns without `/` match against the file's basename (e.g. `README*`, `SKILL.md`).
+ * - Patterns containing `/` match against the normalized path / display path (e.g. `.github/*`, `docs/archive/*`).
+ */
+export function matchesExcludePattern(file, patterns) {
+  if (!file || !Array.isArray(patterns) || patterns.length === 0) return false;
+  const name = String(file.name || '').toLowerCase();
+  const displayPath = [file.displayDir, file.name]
+    .filter((s) => s && s !== '.')
+    .join('/')
+    .replace(/\\/g, '/')
+    .toLowerCase();
+  const fullPath = String(file.path || '').replace(/\\/g, '/').toLowerCase();
+
+  for (const rawPat of patterns) {
+    if (typeof rawPat !== 'string' || !rawPat.trim()) continue;
+    const pat = rawPat.trim().replace(/\\/g, '/').toLowerCase();
+    const escaped = pat
+      .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+      .replace(/\*/g, '.*');
+
+    if (pat.includes('/')) {
+      const re = new RegExp(`(?:^|/)${escaped}$`);
+      if (re.test(displayPath) || re.test(fullPath)) return true;
+    } else {
+      const re = new RegExp(`^${escaped}$`);
+      if (re.test(name)) return true;
+    }
+  }
+  return false;
+}
+
 export function sanitizePrefs(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};
   return {
@@ -55,6 +145,11 @@ export function sanitizePrefs(raw) {
     defaultSourceFilter: VALID_SOURCE_FILTERS.has(src.defaultSourceFilter)
       ? src.defaultSourceFilter
       : DEFAULT_PREFS.defaultSourceFilter,
+    excludeMetaFiles:
+      typeof src.excludeMetaFiles === 'boolean'
+        ? src.excludeMetaFiles
+        : DEFAULT_PREFS.excludeMetaFiles,
+    excludePatterns: normalizeExcludePatterns(src.excludePatterns),
     includeBrainArtifacts:
       typeof src.includeBrainArtifacts === 'boolean'
         ? src.includeBrainArtifacts

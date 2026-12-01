@@ -12,7 +12,8 @@
 
 **Session Docs** 专注于把「当前会话的文档资产」从海量代码变更中剥离出来：
 
-- **默认聚焦 Markdown**：打开即只看 `.md` / `.mdx` / `.markdown`，一键切换 `HTML`、`MD + HTML`、`自定义扩展名` 或 `全部文件`。
+- **默认聚焦 Markdown + 模型生成/修改**：打开默认仅显示模型新建或修改的 `.md` / `.mdx` / `.markdown`（纯读取文件默认隐藏，可一键切回「全部涉及」或在设置中调整）；支持一键切换 `HTML`、`MD + HTML`、`自定义扩展名` 或 `全部文件`。
+- **可配置的高级元文件排除**：默认开启一键开关「排除元文件」，自动过滤 `README*`、`CONTRIBUTING*`、`CONTRIBUTOR*`、`CHANGELOG*`、`LICENSE*`、`SECURITY*`、`CODE_OF_CONDUCT*`、`PULL_REQUEST_TEMPLATE*`、`ISSUE_TEMPLATE*` 以及 `SKILL.md`、`AGENTS.md`、`CLAUDE.md`、`GEMINI.md`、`CODEX.md`、`CURSOR.md`、`COPILOT.md`、`.github/*` 等仓库/Agent 规则文件；侧栏实时显示隐藏数量，可在设置中自由增删通配符规则或一键关闭。
 - **Git 提交状态筛选**：一键过滤 **未提交**（含未跟踪 / 已修改 / 已暂存）、**已提交**（已入库且工作区干净）、**非 Git / 会话产物**，并支持中文文件名与多仓库路径。
 - **来源与轮次追踪**：识别并标注模型 `新建`、`修改`、`产物`、`读取`、`提及` 动作与对应对话轮次，无 40 条数量上限。
 - **原生联动 + 轻量预览**：

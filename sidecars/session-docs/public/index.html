@@ -89,11 +89,23 @@
         <label class="field">
           <span class="field-label" data-i18n="defaultSourceLabel">默认来源筛选</span>
           <select id="pref-default-source">
-            <option value="all">全部涉及</option>
-            <option value="generated">仅模型生成/修改</option>
+            <option value="generated">仅生成/修改（不展示纯读取）</option>
             <option value="created">仅模型新建</option>
+            <option value="all">全部涉及（含读取）</option>
           </select>
         </label>
+
+        <div class="field-group">
+          <label class="checkbox-field">
+            <input id="pref-exclude-meta" type="checkbox" />
+            <span data-i18n="excludeMetaLabel">默认排除常见非文档类元文件（README / SKILL 等）</span>
+          </label>
+          <div class="field-label-row">
+            <span class="field-label" data-i18n="excludePatternsLabel">排除规则（支持 * 通配符，逗号或换行分隔）</span>
+            <button id="btn-reset-exclude" type="button" class="link-btn" data-i18n="resetExclude">恢复默认</button>
+          </div>
+          <textarea id="pref-exclude-patterns" rows="5" spellcheck="false" placeholder="README*, CONTRIBUTING*, SKILL.md, AGENTS.md"></textarea>
+        </div>
 
         <label class="checkbox-field">
           <input id="pref-include-artifacts" type="checkbox" />
