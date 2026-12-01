@@ -16,7 +16,7 @@ import {
   savePrefs,
 } from '../sidecars/session-docs/lib/prefs.mjs';
 import { clearTranscriptCache, scanSessionFiles } from '../sidecars/session-docs/lib/session-scanner.mjs';
-import { getSessionStars, toggleSessionStar } from '../sidecars/session-docs/lib/stars.mjs';
+import { getAllStarredEntries, getSessionStars, toggleSessionStar } from '../sidecars/session-docs/lib/stars.mjs';
 import { startStandaloneServer } from '../sidecars/session-docs/main.mjs';
 
 function makeTempDir(prefix) {
@@ -389,5 +389,94 @@ test('stars: scoped per conversation and auto-prunes deleted files', () => {
     assert.deepEqual(getSessionStars('conv-1', starsPath), []);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('sidebar /starred API: loads only starred files without transcripts, resolves titles, and prunes deleted files', async () => {
+  const root = makeTempDir('sd-sidebar-');
+  const token = 'sidebar-token';
+  const appDataDir = join(root, 'appdata');
+  const annotationsDir = join(appDataDir, 'annotations');
+  mkdirSync(annotationsDir, { recursive: true });
+
+  const conv1 = '11111111-aaaa-bbbb-cccc-000000000001';
+  const conv2 = '22222222-aaaa-bbbb-cccc-000000000002';
+  writeFileSync(join(annotationsDir, `${conv1}.pbtxt`), 'title:"架构设计讨论"  pinned:true\n', 'utf-8');
+  writeFileSync(join(annotationsDir, `${conv2}.pbtxt`), 'title:"Release Notes"\n', 'utf-8');
+
+  const doc1 = join(root, 'design.md');
+  const doc2 = join(root, 'demo.html');
+  const unstarredDoc = join(root, 'secret.md');
+  writeFileSync(doc1, '# Architecture\n', 'utf-8');
+  writeFileSync(doc2, '<h1>Demo</h1>', 'utf-8');
+  writeFileSync(unstarredDoc, '# Private\n', 'utf-8');
+
+  const starsPath = join(root, 'stars.json');
+  toggleSessionStar(conv1, doc1, starsPath);
+  toggleSessionStar(conv2, doc2, starsPath);
+
+  assert.equal(getAllStarredEntries(starsPath).length, 2);
+
+  const srv = await startStandaloneServer({
+    port: 0,
+    token,
+    appDataDir,
+    prefsPath: join(root, 'prefs.json'),
+    starsPath,
+  });
+
+  try {
+    const base = `http://127.0.0.1:${srv.port}`;
+
+    // Verify /starred page serves HTML
+    const pageRes = await fetch(`${base}/starred`);
+    assert.equal(pageRes.status, 200);
+    assert.match(await pageRes.text(), /Session Docs/);
+
+    // Fetch /api/starred-files (note: NO brain/transcript.jsonl exists at all!)
+    const res = await fetch(`${base}/api/starred-files`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Sidecar-Token': token },
+      body: JSON.stringify({}),
+    });
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.files.length, 2);
+
+    const byPath = new Map(data.files.map((f) => [f.path, f]));
+    assert.equal(byPath.get(doc1).conversationTitle, '架构设计讨论');
+    assert.equal(byPath.get(doc2).conversationTitle, 'Release Notes');
+
+    // Previewing a starred file from /starred works without transcript
+    const prevOk = await fetch(`${base}/api/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Sidecar-Token': token },
+      body: JSON.stringify({ conversationId: conv1, path: doc1 }),
+    });
+    assert.equal(prevOk.status, 200);
+    assert.match((await prevOk.json()).content, /Architecture/);
+
+    // Previewing an unstarred external file is still rejected (403)
+    const prevDeny = await fetch(`${base}/api/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Sidecar-Token': token },
+      body: JSON.stringify({ conversationId: conv1, path: unstarredDoc }),
+    });
+    assert.equal(prevDeny.status, 403);
+
+    // Deleting doc2 automatically removes it from /api/starred-files
+    rmSync(doc2);
+    const afterDel = await (
+      await fetch(`${base}/api/starred-files`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Sidecar-Token': token },
+        body: JSON.stringify({}),
+      })
+    ).json();
+    assert.equal(afterDel.files.length, 1);
+    assert.equal(afterDel.files[0].path, doc1);
+  } finally {
+    await srv.close();
+    rmSync(root, { recursive: true, force: true });
   }
 });

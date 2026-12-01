@@ -34,7 +34,16 @@
   const I18N = {
     zh: {
       title: 'Session Docs',
+      starredTitle: '★ 收藏文档',
       searchPlaceholder: '筛选文件名或路径... (按 / 聚焦)',
+      starredSearchPlaceholder: '搜索星标文件名、路径或会话标题...',
+      groupByConv: '按会话分组',
+      flatList: '平铺列表',
+      jumpConv: '进入会话 ↗',
+      previewConvBtn: '原会话',
+      starredEmptyTitle: '还没有星标收藏的文档',
+      starredEmptyDesc: '在任意对话右侧打开 Session Docs，点击文档左侧 ☆ 即可收藏到这里。',
+      starredPreviewPlaceholder: '点击左侧任意星标文档即可在此实时预览',
       typeMarkdown: 'Markdown',
       typeHtml: 'HTML',
       typeMdHtml: 'MD + HTML',
@@ -115,7 +124,16 @@
     },
     en: {
       title: 'Session Docs',
+      starredTitle: '★ Starred Docs',
       searchPlaceholder: 'Filter by filename or path... (/ to focus)',
+      starredSearchPlaceholder: 'Search starred files, paths, or conversation titles...',
+      groupByConv: 'Group by Session',
+      flatList: 'Flat List',
+      jumpConv: 'Open Chat ↗',
+      previewConvBtn: 'Open Chat',
+      starredEmptyTitle: 'No starred documents yet',
+      starredEmptyDesc: 'Open Session Docs in any conversation side pane and click ☆ on a document to pin it here.',
+      starredPreviewPlaceholder: 'Select any starred document on the left to preview it here',
       typeMarkdown: 'Markdown',
       typeHtml: 'HTML',
       typeMdHtml: 'MD + HTML',
@@ -197,6 +215,7 @@
   };
 
   const state = {
+    mode: 'session', // 'session' | 'starred'
     conversationId: '',
     workspaceUris: [],
     allFiles: [],
@@ -218,6 +237,7 @@
     sourceFilter: 'generated',
     excludeMeta: true,
     starredOnly: false,
+    groupByConv: true,
     sortBy: 'recent',
     query: '',
     initializedFromPrefs: false,
@@ -328,17 +348,27 @@
     return (
       (file.name || '').toLowerCase().includes(lower) ||
       (file.displayDir || '').toLowerCase().includes(lower) ||
-      (file.path || '').toLowerCase().includes(lower)
+      (file.path || '').toLowerCase().includes(lower) ||
+      (file.conversationTitle || '').toLowerCase().includes(lower)
     );
   }
 
   function getBaseFiles() {
+    if (state.mode === 'starred') return state.allFiles;
     if (state.prefs.showMissingFiles) return state.allFiles;
     return state.allFiles.filter((f) => f.exists);
   }
 
   function getActiveFilesWithoutMetaFilter() {
     const base = getBaseFiles();
+    if (state.mode === 'starred') {
+      return base.filter(
+        (f) =>
+          matchesType(f, state.typeFilter) &&
+          matchesGit(f, state.gitFilter) &&
+          matchesQuery(f, state.query)
+      );
+    }
     return base.filter(
       (f) =>
         matchesType(f, state.typeFilter) &&
@@ -350,8 +380,11 @@
 
   function getFilteredFiles() {
     const preMeta = getActiveFilesWithoutMetaFilter();
-    let list = state.excludeMeta ? preMeta.filter((f) => !isExcludedByMeta(f)) : preMeta;
-    if (state.starredOnly) {
+    let list =
+      state.mode === 'session' && state.excludeMeta
+        ? preMeta.filter((f) => !isExcludedByMeta(f))
+        : preMeta;
+    if (state.mode === 'session' && state.starredOnly) {
       list = list.filter((f) => f.starred);
     }
 
@@ -359,10 +392,10 @@
     const starOrder = (a, b) => (b.starred ? 1 : 0) - (a.starred ? 1 : 0);
     if (state.sortBy === 'name') {
       sorted.sort((a, b) => starOrder(a, b) || a.name.localeCompare(b.name));
-    } else if (state.sortBy === 'turn') {
+    } else if (state.sortBy === 'turn' && state.mode === 'session') {
       sorted.sort((a, b) => starOrder(a, b) || (b.lastTurn - a.lastTurn) || (b.lastSeq - a.lastSeq));
     } else {
-      sorted.sort((a, b) => starOrder(a, b) || (b.mtimeMs - a.mtimeMs) || (b.lastSeq - a.lastSeq));
+      sorted.sort((a, b) => starOrder(a, b) || (b.mtimeMs - a.mtimeMs) || ((b.lastSeq || 0) - (a.lastSeq || 0)));
     }
     return sorted;
   }
@@ -536,15 +569,21 @@
   }
 
   function applyStaticI18n() {
-    $('search-input').placeholder = t('searchPlaceholder');
+    $('header-title').textContent = state.mode === 'starred' ? t('starredTitle') : t('title');
+    $('search-input').placeholder =
+      state.mode === 'starred' ? t('starredSearchPlaceholder') : t('searchPlaceholder');
     const sortSel = $('sort-select');
     sortSel.options[0].textContent = t('sortRecent');
     sortSel.options[1].textContent = t('sortTurn');
+    sortSel.options[1].hidden = state.mode === 'starred';
     sortSel.options[2].textContent = t('sortName');
     $('btn-preview-native').textContent = t('btnNative');
     $('btn-preview-reveal').textContent = t('btnReveal');
+    $('btn-preview-conv').textContent = t('previewConvBtn');
+    $('btn-settings').classList.toggle('hidden', state.mode === 'starred');
     document.querySelectorAll('[data-i18n]').forEach((el) => {
       const k = el.getAttribute('data-i18n');
+      if (k === 'title') return;
       if (k && I18N[getLang()]?.[k]) {
         el.textContent = t(k);
       }
@@ -553,20 +592,27 @@
 
   function renderFilters() {
     const base = getBaseFiles();
+    const isStarredMode = state.mode === 'starred';
     const bySourceQueryMeta = base.filter(
       (f) =>
-        matchesSource(f, state.sourceFilter) &&
         matchesQuery(f, state.query) &&
-        (!state.excludeMeta || !isExcludedByMeta(f))
+        (isStarredMode || (matchesSource(f, state.sourceFilter) && (!state.excludeMeta || !isExcludedByMeta(f))))
     );
 
-    const typeItems = [
-      { id: 'markdown', label: t('typeMarkdown') },
-      { id: 'html', label: t('typeHtml') },
-      { id: 'md_html', label: t('typeMdHtml') },
-      { id: 'custom', label: t('typeCustom') },
-      { id: 'all', label: t('typeAll') },
-    ];
+    const typeItems = isStarredMode
+      ? [
+          { id: 'all', label: t('typeAll') },
+          { id: 'markdown', label: t('typeMarkdown') },
+          { id: 'html', label: t('typeHtml') },
+          { id: 'custom', label: t('typeCustom') },
+        ]
+      : [
+          { id: 'markdown', label: t('typeMarkdown') },
+          { id: 'html', label: t('typeHtml') },
+          { id: 'md_html', label: t('typeMdHtml') },
+          { id: 'custom', label: t('typeCustom') },
+          { id: 'all', label: t('typeAll') },
+        ];
 
     const typeContainer = $('type-filters');
     typeContainer.innerHTML = '';
@@ -608,53 +654,72 @@
       gitContainer.appendChild(btn);
     }
 
-    const srcItems = [
-      { id: 'generated', label: t('srcGenerated') },
-      { id: 'created', label: t('srcCreated') },
-      { id: 'all', label: t('srcAll') },
-    ];
     const srcContainer = $('source-filters');
     srcContainer.innerHTML = '';
-    for (const item of srcItems) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `chip compact${state.sourceFilter === item.id ? ' active' : ''}`;
-      btn.textContent = item.label;
-      btn.addEventListener('click', () => {
-        state.sourceFilter = item.id;
+
+    if (isStarredMode) {
+      const groupItems = [
+        { id: true, label: t('groupByConv') },
+        { id: false, label: t('flatList') },
+      ];
+      for (const item of groupItems) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `chip compact${state.groupByConv === item.id ? ' active' : ''}`;
+        btn.textContent = item.label;
+        btn.addEventListener('click', () => {
+          state.groupByConv = item.id;
+          render();
+        });
+        srcContainer.appendChild(btn);
+      }
+    } else {
+      const srcItems = [
+        { id: 'generated', label: t('srcGenerated') },
+        { id: 'created', label: t('srcCreated') },
+        { id: 'all', label: t('srcAll') },
+      ];
+      for (const item of srcItems) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `chip compact${state.sourceFilter === item.id ? ' active' : ''}`;
+        btn.textContent = item.label;
+        btn.addEventListener('click', () => {
+          state.sourceFilter = item.id;
+          render();
+        });
+        srcContainer.appendChild(btn);
+      }
+
+      const hiddenMetaCount = getActiveFilesWithoutMetaFilter().filter((f) => isExcludedByMeta(f)).length;
+      const metaBtn = document.createElement('button');
+      metaBtn.type = 'button';
+      metaBtn.className = `chip compact meta-toggle${state.excludeMeta ? ' active' : ''}`;
+      metaBtn.title = t('excludeMetaTooltip');
+      metaBtn.innerHTML =
+        `<span>${escapeHtml(t('excludeMetaChip'))}</span>` +
+        (hiddenMetaCount > 0 ? `<span class="chip-count">${state.excludeMeta ? `-${hiddenMetaCount}` : hiddenMetaCount}</span>` : '');
+      metaBtn.addEventListener('click', () => {
+        state.excludeMeta = !state.excludeMeta;
         render();
       });
-      srcContainer.appendChild(btn);
-    }
+      srcContainer.appendChild(metaBtn);
 
-    const hiddenMetaCount = getActiveFilesWithoutMetaFilter().filter((f) => isExcludedByMeta(f)).length;
-    const metaBtn = document.createElement('button');
-    metaBtn.type = 'button';
-    metaBtn.className = `chip compact meta-toggle${state.excludeMeta ? ' active' : ''}`;
-    metaBtn.title = t('excludeMetaTooltip');
-    metaBtn.innerHTML =
-      `<span>${escapeHtml(t('excludeMetaChip'))}</span>` +
-      (hiddenMetaCount > 0 ? `<span class="chip-count">${state.excludeMeta ? `-${hiddenMetaCount}` : hiddenMetaCount}</span>` : '');
-    metaBtn.addEventListener('click', () => {
-      state.excludeMeta = !state.excludeMeta;
-      render();
-    });
-    srcContainer.appendChild(metaBtn);
-
-    const totalStarred = getBaseFiles().filter((f) => f.starred).length;
-    if (totalStarred === 0 && state.starredOnly) {
-      state.starredOnly = false;
-    }
-    if (totalStarred > 0) {
-      const starBtn = document.createElement('button');
-      starBtn.type = 'button';
-      starBtn.className = `chip compact star-toggle${state.starredOnly ? ' active' : ''}`;
-      starBtn.innerHTML = `<span>${escapeHtml(t('starOnlyChip'))}</span><span class="chip-count">${totalStarred}</span>`;
-      starBtn.addEventListener('click', () => {
-        state.starredOnly = !state.starredOnly;
-        render();
-      });
-      srcContainer.appendChild(starBtn);
+      const totalStarred = getBaseFiles().filter((f) => f.starred).length;
+      if (totalStarred === 0 && state.starredOnly) {
+        state.starredOnly = false;
+      }
+      if (totalStarred > 0) {
+        const starBtn = document.createElement('button');
+        starBtn.type = 'button';
+        starBtn.className = `chip compact star-toggle${state.starredOnly ? ' active' : ''}`;
+        starBtn.innerHTML = `<span>${escapeHtml(t('starOnlyChip'))}</span><span class="chip-count">${totalStarred}</span>`;
+        starBtn.addEventListener('click', () => {
+          state.starredOnly = !state.starredOnly;
+          render();
+        });
+        srcContainer.appendChild(starBtn);
+      }
     }
 
     $('sort-select').value = state.sortBy;
@@ -686,22 +751,42 @@
     }
   }
 
+  function openConversation(convId) {
+    if (!convId) return;
+    if (window.sidecar?.ui?.toggleConversation) {
+      window.sidecar.ui.toggleConversation(convId);
+    }
+  }
+
   async function toggleStar(file) {
     if (!file || !file.exists) return;
+    const convId = file.conversationId || state.conversationId;
     const prev = Boolean(file.starred);
     file.starred = !prev;
+    if (state.mode === 'starred' && !file.starred) {
+      state.allFiles = state.allFiles.filter((f) => !(f.path === file.path && f.conversationId === file.conversationId));
+      if (state.previewFile && state.previewFile.path === file.path && state.previewFile.conversationId === file.conversationId) {
+        state.previewFile = null;
+        renderEmptyPreviewPane();
+      }
+    }
     render();
     try {
       const res = await apiPost('/api/star', {
-        conversationId: state.conversationId,
+        conversationId: convId,
         path: file.path,
       });
       file.starred = Boolean(res.starred);
-      render();
       showToast(file.starred ? t('starAdded') : t('starRemoved'));
+      if (state.mode === 'starred') {
+        await refresh(false);
+      } else {
+        render();
+      }
     } catch (err) {
       file.starred = prev;
-      render();
+      if (state.mode === 'starred') await refresh(false);
+      else render();
       showToast(err.message);
     }
   }
@@ -709,7 +794,7 @@
   async function revealFile(file) {
     try {
       await apiPost('/api/reveal', {
-        conversationId: state.conversationId,
+        conversationId: file.conversationId || state.conversationId,
         path: file.path,
       });
       showToast(t('revealed'));
@@ -718,17 +803,31 @@
     }
   }
 
+  function renderEmptyPreviewPane() {
+    $('preview-filename').textContent = t('starredTitle');
+    $('preview-meta').textContent = '';
+    $('btn-preview-mode').style.display = 'none';
+    $('btn-preview-native').classList.add('hidden');
+    $('btn-preview-reveal').classList.add('hidden');
+    $('btn-preview-conv').classList.add('hidden');
+    $('preview-body').innerHTML = `<div class="empty-state"><div class="empty-desc">${escapeHtml(t('starredPreviewPlaceholder'))}</div></div>`;
+  }
+
   async function openInlinePreview(file) {
     state.previewFile = file;
     state.previewRaw = false;
     $('preview-filename').textContent = file.name;
     $('preview-meta').textContent = file.displayDir;
+    $('btn-preview-native').classList.remove('hidden');
+    $('btn-preview-reveal').classList.remove('hidden');
+    $('btn-preview-conv').classList.toggle('hidden', !(state.mode === 'starred' && file.conversationId));
     $('preview-body').innerHTML = '<div class="empty-state">Loading...</div>';
     $('preview-drawer').classList.remove('hidden');
+    if (state.mode === 'starred') renderList();
 
     try {
       const res = await apiPost('/api/preview', {
-        conversationId: state.conversationId,
+        conversationId: file.conversationId || state.conversationId,
         path: file.path,
       });
       state.previewContent = res.content || '';
@@ -767,16 +866,96 @@
     }
   }
 
+  function buildFileRow(file) {
+    const isStarredMode = state.mode === 'starred';
+    const isSelected =
+      isStarredMode &&
+      state.previewFile &&
+      state.previewFile.path === file.path &&
+      state.previewFile.conversationId === file.conversationId;
+
+    const row = document.createElement('div');
+    row.className = `file-item${file.exists ? '' : ' missing'}${file.starred && !isStarredMode ? ' starred' : ''}${isSelected ? ' selected' : ''}`;
+    row.title = file.path;
+
+    const ext = (file.ext || '').replace(/^\./, '') || 'FILE';
+    const extClass = MD_EXTS.has(file.ext) ? 'md' : HTML_EXTS.has(file.ext) ? 'html' : '';
+    const gitBadge = getGitBadge(file);
+    const relTime = formatRelativeTime(file.mtimeMs);
+    const starTitle = file.starred ? t('starRemove') : t('starAdd');
+
+    let extraMetaHtml = '';
+    if (isStarredMode) {
+      const convMeta = !state.groupByConv && file.conversationTitle
+        ? `<span class="meta-text">${escapeHtml(file.conversationTitle)}</span>`
+        : '';
+      extraMetaHtml = `
+        <span class="pill ${gitBadge.cls}">${escapeHtml(gitBadge.label)}</span>
+        ${convMeta}
+        ${relTime ? `<span class="meta-text">${escapeHtml(relTime)}</span>` : ''}
+      `;
+    } else {
+      const actionBadge = getActionBadge(file);
+      const turnText = file.lastTurn > 0 ? t('turnLabel', file.lastTurn) : '';
+      extraMetaHtml = `
+        <span class="pill ${actionBadge.cls}">${escapeHtml(actionBadge.label)}</span>
+        <span class="pill ${gitBadge.cls}">${escapeHtml(gitBadge.label)}</span>
+        ${turnText ? `<span class="meta-text">${escapeHtml(turnText)}</span>` : ''}
+        ${relTime ? `<span class="meta-text">${escapeHtml(relTime)}</span>` : ''}
+      `;
+    }
+
+    row.innerHTML = `
+      <div class="file-main">
+        <button type="button" class="star-btn${file.starred ? ' starred' : ''}" data-act="star" title="${escapeHtml(starTitle)}" aria-label="${escapeHtml(starTitle)}" ${file.exists ? '' : 'disabled'}>${file.starred ? '★' : '☆'}</button>
+        <span class="ext-badge ${extClass}">${escapeHtml(ext.slice(0, 4))}</span>
+        <div class="file-info">
+          <div class="file-name-row">
+            <span class="file-name">${escapeHtml(file.name)}</span>
+          </div>
+          <div class="file-dir">${escapeHtml(file.displayDir)}</div>
+          <div class="file-meta-row">${extraMetaHtml}</div>
+        </div>
+      </div>
+      <div class="file-actions">
+        ${isStarredMode ? '' : `<button class="mini-btn" data-act="preview" title="${escapeHtml(t('btnPreview'))}">${escapeHtml(t('btnPreview'))}</button>`}
+        <button class="mini-btn" data-act="reveal" title="${escapeHtml(t('btnReveal'))}">${escapeHtml(t('btnReveal'))}</button>
+        <button class="mini-btn" data-act="copy" title="${escapeHtml(t('btnCopy'))}">${escapeHtml(t('btnCopy'))}</button>
+      </div>
+    `;
+
+    row.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-act]');
+      if (btn) {
+        e.stopPropagation();
+        const act = btn.getAttribute('data-act');
+        if (act === 'star') toggleStar(file);
+        else if (act === 'preview') openInlinePreview(file);
+        else if (act === 'reveal') revealFile(file);
+        else if (act === 'copy') copyPath(file);
+        return;
+      }
+      if (isStarredMode) {
+        openInlinePreview(file);
+      } else {
+        openNativeTab(file);
+      }
+    });
+
+    return row;
+  }
+
   function renderList() {
     const container = $('file-list');
+    const isStarredMode = state.mode === 'starred';
     const base = getBaseFiles();
     const preMeta = getActiveFilesWithoutMetaFilter();
     const filtered = getFilteredFiles();
-    const hiddenMetaCount = state.excludeMeta ? preMeta.length - filtered.length : 0;
+    const hiddenMetaCount = !isStarredMode && state.excludeMeta ? preMeta.length - filtered.length : 0;
 
     $('count-badge').textContent = `${filtered.length} / ${base.length}`;
 
-    if (!state.conversationId) {
+    if (!isStarredMode && !state.conversationId) {
       container.innerHTML = `
         <div class="empty-state">
           <div class="empty-title">${escapeHtml(t('noConvTitle'))}</div>
@@ -788,9 +967,10 @@
     if (base.length === 0) {
       container.innerHTML = `
         <div class="empty-state">
-          <div class="empty-title">${escapeHtml(t('emptyAllTitle'))}</div>
-          <div class="empty-desc">${escapeHtml(t('emptyAllDesc'))}</div>
+          <div class="empty-title">${escapeHtml(isStarredMode ? t('starredEmptyTitle') : t('emptyAllTitle'))}</div>
+          <div class="empty-desc">${escapeHtml(isStarredMode ? t('starredEmptyDesc') : t('emptyAllDesc'))}</div>
         </div>`;
+      if (isStarredMode && !state.previewFile) renderEmptyPreviewPane();
       return;
     }
 
@@ -799,10 +979,10 @@
       if (hiddenMetaCount > 0) {
         actionBtns.push(`<button id="btn-empty-unhide-meta" class="text-btn">${escapeHtml(t('showExcludedMeta', hiddenMetaCount))}</button>`);
       }
-      if (state.sourceFilter !== 'all') {
+      if (!isStarredMode && state.sourceFilter !== 'all') {
         actionBtns.push(`<button id="btn-empty-include-read" class="text-btn">${escapeHtml(t('includeReadFiles'))}</button>`);
       }
-      if (state.typeFilter === 'markdown') {
+      if (!isStarredMode && state.typeFilter === 'markdown') {
         actionBtns.push(`<button id="btn-empty-mdhtml" class="text-btn">${escapeHtml(t('switchToMdHtml'))}</button>`);
       }
       actionBtns.push(`<button id="btn-empty-reset" class="text-btn">${escapeHtml(t('resetFilters'))}</button>`);
@@ -849,62 +1029,46 @@
     }
 
     const frag = document.createDocumentFragment();
-    for (const file of filtered) {
-      const row = document.createElement('div');
-      row.className = `file-item${file.exists ? '' : ' missing'}${file.starred ? ' starred' : ''}`;
-      row.title = file.path;
-
-      const ext = (file.ext || '').replace(/^\./, '') || 'FILE';
-      const extClass = MD_EXTS.has(file.ext) ? 'md' : HTML_EXTS.has(file.ext) ? 'html' : '';
-      const actionBadge = getActionBadge(file);
-      const gitBadge = getGitBadge(file);
-      const turnText = file.lastTurn > 0 ? t('turnLabel', file.lastTurn) : '';
-      const relTime = formatRelativeTime(file.mtimeMs);
-      const starTitle = file.starred ? t('starRemove') : t('starAdd');
-
-      row.innerHTML = `
-        <div class="file-main">
-          <button type="button" class="star-btn${file.starred ? ' starred' : ''}" data-act="star" title="${escapeHtml(starTitle)}" aria-label="${escapeHtml(starTitle)}" ${file.exists ? '' : 'disabled'}>${file.starred ? '★' : '☆'}</button>
-          <span class="ext-badge ${extClass}">${escapeHtml(ext.slice(0, 4))}</span>
-          <div class="file-info">
-            <div class="file-name-row">
-              <span class="file-name">${escapeHtml(file.name)}</span>
-            </div>
-            <div class="file-dir">${escapeHtml(file.displayDir)}</div>
-            <div class="file-meta-row">
-              <span class="pill ${actionBadge.cls}">${escapeHtml(actionBadge.label)}</span>
-              <span class="pill ${gitBadge.cls}">${escapeHtml(gitBadge.label)}</span>
-              ${turnText ? `<span class="meta-text">${escapeHtml(turnText)}</span>` : ''}
-              ${relTime ? `<span class="meta-text">${escapeHtml(relTime)}</span>` : ''}
-            </div>
-          </div>
-        </div>
-        <div class="file-actions">
-          <button class="mini-btn" data-act="preview" title="${escapeHtml(t('btnPreview'))}">${escapeHtml(t('btnPreview'))}</button>
-          <button class="mini-btn" data-act="reveal" title="${escapeHtml(t('btnReveal'))}">${escapeHtml(t('btnReveal'))}</button>
-          <button class="mini-btn" data-act="copy" title="${escapeHtml(t('btnCopy'))}">${escapeHtml(t('btnCopy'))}</button>
-        </div>
-      `;
-
-      row.addEventListener('click', (e) => {
-        const btn = e.target.closest('button[data-act]');
-        if (btn) {
-          e.stopPropagation();
-          const act = btn.getAttribute('data-act');
-          if (act === 'star') toggleStar(file);
-          else if (act === 'preview') openInlinePreview(file);
-          else if (act === 'reveal') revealFile(file);
-          else if (act === 'copy') copyPath(file);
-          return;
+    if (isStarredMode && state.groupByConv) {
+      const groups = new Map(); // convId -> { title, items }
+      for (const file of filtered) {
+        const cid = file.conversationId || 'unknown';
+        if (!groups.has(cid)) {
+          groups.set(cid, { title: file.conversationTitle || cid.slice(0, 8), items: [] });
         }
-        openNativeTab(file);
-      });
+        groups.get(cid).items.push(file);
+      }
 
-      frag.appendChild(row);
+      for (const [cid, group] of groups.entries()) {
+        const section = document.createElement('div');
+        section.className = 'conv-group';
+
+        const header = document.createElement('div');
+        header.className = 'conv-group-header';
+        header.innerHTML = `
+          <span class="conv-group-title" title="${escapeHtml(group.title)}">${escapeHtml(group.title)} (${group.items.length})</span>
+          <button type="button" class="conv-jump-btn">${escapeHtml(t('jumpConv'))}</button>
+        `;
+        header.querySelector('.conv-jump-btn').addEventListener('click', () => openConversation(cid));
+        section.appendChild(header);
+
+        for (const file of group.items) {
+          section.appendChild(buildFileRow(file));
+        }
+        frag.appendChild(section);
+      }
+    } else {
+      for (const file of filtered) {
+        frag.appendChild(buildFileRow(file));
+      }
     }
 
     container.innerHTML = '';
     container.appendChild(frag);
+
+    if (isStarredMode && !state.previewFile) {
+      renderEmptyPreviewPane();
+    }
   }
 
   function render() {
@@ -961,10 +1125,12 @@
     if (showSpinner) btn.classList.add('spinning');
 
     try {
-      const res = await apiPost('/api/session-files', {
-        conversationId: state.conversationId,
-        workspaceUris: state.workspaceUris,
-      });
+      const endpoint = state.mode === 'starred' ? '/api/starred-files' : '/api/session-files';
+      const body =
+        state.mode === 'starred'
+          ? {}
+          : { conversationId: state.conversationId, workspaceUris: state.workspaceUris };
+      const res = await apiPost(endpoint, body);
       state.allFiles = Array.isArray(res.files) ? res.files : [];
       if (Array.isArray(res.defaultExcludePatterns)) {
         state.defaultExcludePatterns = res.defaultExcludePatterns;
@@ -972,12 +1138,18 @@
       if (res.prefs) {
         state.prefs = res.prefs;
         if (!state.initializedFromPrefs) {
-          state.typeFilter = state.prefs.defaultTypePreset || 'markdown';
-          state.gitFilter = state.prefs.defaultGitFilter || 'all';
-          state.sourceFilter = state.prefs.defaultSourceFilter || 'generated';
-          state.excludeMeta =
-            typeof state.prefs.excludeMetaFiles === 'boolean' ? state.prefs.excludeMetaFiles : true;
-          state.sortBy = state.prefs.sortBy || 'recent';
+          if (state.mode === 'starred') {
+            state.typeFilter = 'all';
+            state.gitFilter = 'all';
+            state.sortBy = 'recent';
+          } else {
+            state.typeFilter = state.prefs.defaultTypePreset || 'markdown';
+            state.gitFilter = state.prefs.defaultGitFilter || 'all';
+            state.sourceFilter = state.prefs.defaultSourceFilter || 'generated';
+            state.excludeMeta =
+              typeof state.prefs.excludeMetaFiles === 'boolean' ? state.prefs.excludeMetaFiles : true;
+            state.sortBy = state.prefs.sortBy || 'recent';
+          }
           state.initializedFromPrefs = true;
         }
       }
@@ -1012,6 +1184,9 @@
     });
     $('btn-preview-reveal').addEventListener('click', () => {
       if (state.previewFile) revealFile(state.previewFile);
+    });
+    $('btn-preview-conv').addEventListener('click', () => {
+      if (state.previewFile?.conversationId) openConversation(state.previewFile.conversationId);
     });
 
     $('search-input').addEventListener('input', (e) => {
@@ -1049,29 +1224,36 @@
   }
 
   async function init() {
+    const params = new URLSearchParams(window.location.search);
+    const isStarredView =
+      window.location.pathname === '/starred' || params.get('view') === 'starred';
+    state.mode = isStarredView ? 'starred' : 'session';
+    $('app').classList.toggle('mode-starred', isStarredView);
+
     bindEvents();
 
-    const params = new URLSearchParams(window.location.search);
     state.conversationId = window.sidecar?.conversationId || params.get('conversationId') || '';
 
-    if (typeof window.sidecar?.onWorkspaceChange === 'function') {
-      window.sidecar.onWorkspaceChange((uris) => {
-        state.workspaceUris = Array.isArray(uris) ? uris : [];
-        refresh(false);
-      });
-    }
+    if (!isStarredView) {
+      if (typeof window.sidecar?.onWorkspaceChange === 'function') {
+        window.sidecar.onWorkspaceChange((uris) => {
+          state.workspaceUris = Array.isArray(uris) ? uris : [];
+          refresh(false);
+        });
+      }
 
-    if (typeof window.sidecar?.getWorkspaceUris === 'function') {
-      try {
-        const uris = await Promise.race([
-          window.sidecar.getWorkspaceUris(),
-          new Promise((resolve) => setTimeout(() => resolve([]), 350)),
-        ]);
-        if (Array.isArray(uris) && uris.length > 0) {
-          state.workspaceUris = uris;
+      if (typeof window.sidecar?.getWorkspaceUris === 'function') {
+        try {
+          const uris = await Promise.race([
+            window.sidecar.getWorkspaceUris(),
+            new Promise((resolve) => setTimeout(() => resolve([]), 350)),
+          ]);
+          if (Array.isArray(uris) && uris.length > 0) {
+            state.workspaceUris = uris;
+          }
+        } catch {
+          // ignore
         }
-      } catch {
-        // ignore
       }
     }
 
@@ -1081,7 +1263,7 @@
       if (!document.hidden && $('settings-drawer').classList.contains('hidden')) {
         refresh(false);
       }
-    }, 3000);
+    }, isStarredView ? 5000 : 3000);
   }
 
   init();

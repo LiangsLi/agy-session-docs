@@ -68,7 +68,7 @@ export function resolveAppDataDirs(overrideAppDataDir) {
   const pushUnique = (d) => {
     if (!d) return;
     const abs = resolve(d);
-    if (!dirs.includes(abs) && existsSync(join(abs, 'brain'))) {
+    if (!dirs.includes(abs) && (existsSync(join(abs, 'brain')) || existsSync(join(abs, 'annotations')))) {
       dirs.push(abs);
     }
   };

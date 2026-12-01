@@ -49,6 +49,90 @@ html, body {
   width: 100%;
 }
 
+.list-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  min-width: 0;
+  flex: 1;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.conv-group {
+  margin-bottom: 10px;
+}
+
+.conv-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px 4px;
+  margin-bottom: 2px;
+}
+
+.conv-group-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--sd-muted-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1;
+}
+
+.conv-jump-btn {
+  flex-shrink: 0;
+  border: 1px solid var(--sd-border);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--sd-muted-fg);
+  font-size: 10.5px;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+
+.conv-jump-btn:hover {
+  background: var(--sd-hover);
+  color: var(--sd-fg);
+}
+
+.file-item.selected {
+  border-color: var(--sd-accent);
+  background: var(--sd-hover);
+}
+
+@media (min-width: 760px) {
+  .app.mode-starred {
+    flex-direction: row;
+  }
+
+  .app.mode-starred .list-pane {
+    width: 390px;
+    max-width: 44%;
+    flex: none;
+    border-right: 1px solid var(--sd-border);
+  }
+
+  .app.mode-starred #preview-drawer {
+    position: relative;
+    inset: auto;
+    flex: 1;
+    min-width: 0;
+    z-index: 1;
+    display: flex !important;
+  }
+
+  .app.mode-starred #btn-close-preview {
+    display: none;
+  }
+}
+
 .header {
   display: flex;
   align-items: center;

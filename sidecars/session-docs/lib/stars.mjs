@@ -114,3 +114,55 @@ export function toggleSessionStar(conversationId, filePath, starsPath = getDefau
 
   return { starred, stars: current };
 }
+
+/**
+ * Returns all valid starred entries across all conversations from stars.json
+ * without scanning any transcript logs. Automatically prunes deleted files.
+ * Returns Array<{ conversationId: string, paths: string[] }>.
+ */
+export function getAllStarredEntries(starsPath = getDefaultStarsPath()) {
+  const store = readStore(starsPath);
+  const nextStore = {};
+  const entries = [];
+  let changed = false;
+
+  for (const [conversationId, raw] of Object.entries(store)) {
+    if (!conversationId || !Array.isArray(raw) || raw.length === 0) {
+      changed = true;
+      continue;
+    }
+    const valid = [];
+    const seen = new Set();
+    for (const item of raw) {
+      if (typeof item !== 'string' || !item || !existsSync(item)) {
+        changed = true;
+        continue;
+      }
+      const real = safeRealpath(item);
+      if (real !== item) changed = true;
+      if (!seen.has(real)) {
+        seen.add(real);
+        valid.push(real);
+      } else {
+        changed = true;
+      }
+    }
+    if (valid.length > 0) {
+      nextStore[conversationId] = valid;
+      entries.push({ conversationId, paths: valid });
+    } else {
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    try {
+      writeStore(nextStore, starsPath);
+    } catch {
+      // ignore cleanup write errors
+    }
+  }
+
+  return entries;
+}
+

@@ -2,14 +2,14 @@ import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { basename, dirname, extname, join, relative } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 import { annotateGitStatus } from './lib/git-status.mjs';
 import { DEFAULT_EXCLUDE_PATTERNS, loadPrefs, savePrefs } from './lib/prefs.mjs';
-import { scanSessionFiles } from './lib/session-scanner.mjs';
-import { getSessionStars, toggleSessionStar } from './lib/stars.mjs';
+import { findBrainConvDir, resolveAppDataDirs, scanSessionFiles } from './lib/session-scanner.mjs';
+import { getAllStarredEntries, getSessionStars, toggleSessionStar } from './lib/stars.mjs';
 
 const execFileAsync = promisify(execFile);
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -57,7 +57,8 @@ function loadFallbackPreloadJs() {
       return () => {};
     },
     ui: {
-      toggleAuxPane(req) { console.log('[standalone] toggleAuxPane', req); }
+      toggleAuxPane(req) { console.log('[standalone] toggleAuxPane', req); },
+      toggleConversation(convId) { console.log('[standalone] toggleConversation', convId); }
     }
   };
 })();`;
@@ -73,12 +74,93 @@ async function revealInFileManager(absPath) {
   }
 }
 
+const HOME_DIR = homedir();
+
+function readConversationTitle(conversationId, overrideAppDataDir) {
+  if (!conversationId) return '';
+  for (const appDir of resolveAppDataDirs(overrideAppDataDir)) {
+    const pbtxt = join(appDir, 'annotations', `${conversationId}.pbtxt`);
+    if (!existsSync(pbtxt)) continue;
+    try {
+      const content = readFileSync(pbtxt, 'utf-8');
+      const m = /\btitle\s*:\s*"((?:\\.|[^"\\])*)"/.exec(content);
+      if (m && m[1]) {
+        return m[1].replace(/\\(["\\])/g, '$1');
+      }
+    } catch {
+      // fall through
+    }
+  }
+  return conversationId.slice(0, 8);
+}
+
+function formatStarDisplayDir(absPath, brainDir) {
+  const dir = dirname(absPath);
+  if (brainDir && (absPath === brainDir || absPath.startsWith(brainDir + '/'))) {
+    const rel = relative(brainDir, dir);
+    return rel ? `artifacts/${rel}` : 'artifacts';
+  }
+  if (dir === HOME_DIR) return '~';
+  if (dir.startsWith(HOME_DIR + '/')) {
+    return '~/' + dir.slice(HOME_DIR.length + 1);
+  }
+  return dir;
+}
+
 export function createHandlers({ appDataDir = null, prefsPath = undefined, starsPath = undefined } = {}) {
   const allowedFilesByConv = new Map(); // convId -> Set<absPath>
 
   const resolveConvId = (data, fallbackConvId = '') => {
     const raw = data?.conversationId || fallbackConvId || process.env.ANTIGRAVITY_CONVERSATION_ID || '';
     return String(raw).trim();
+  };
+
+  const getStarredFiles = async () => {
+    const prefs = loadPrefs(prefsPath);
+    const entries = getAllStarredEntries(starsPath);
+    const rawItems = [];
+
+    for (const { conversationId, paths } of entries) {
+      const conversationTitle = readConversationTitle(conversationId, appDataDir);
+      const brainDir = findBrainConvDir(conversationId, appDataDir);
+
+      for (const absPath of paths) {
+        let st;
+        try {
+          st = statSync(absPath);
+          if (!st.isFile()) continue;
+        } catch {
+          continue;
+        }
+
+        const isArtifact = Boolean(brainDir && (absPath === brainDir || absPath.startsWith(brainDir + '/')));
+        rawItems.push({
+          path: absPath,
+          uri: pathToFileURL(absPath).href,
+          name: basename(absPath),
+          ext: extname(absPath).toLowerCase(),
+          dir: dirname(absPath),
+          displayDir: formatStarDisplayDir(absPath, brainDir),
+          isArtifact,
+          exists: true,
+          size: st.size,
+          mtimeMs: st.mtimeMs,
+          starred: true,
+          conversationId,
+          conversationTitle,
+        });
+      }
+    }
+
+    const annotated = await annotateGitStatus(rawItems);
+    annotated.sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+    return {
+      ok: true,
+      files: annotated,
+      prefs,
+      scannedAt: Date.now(),
+    };
   };
 
   const getSessionFiles = async (data, fallbackConvId = '') => {
@@ -132,6 +214,9 @@ export function createHandlers({ appDataDir = null, prefsPath = undefined, stars
 
   const isAuthorizedSessionFile = (conversationId, absPath) => {
     if (!conversationId || !absPath) return false;
+    // Fast-path: already starred in this conversation (works from /starred without scanning transcripts).
+    const starred = getSessionStars(conversationId, starsPath);
+    if (starred.includes(absPath)) return true;
     const set = allowedFilesByConv.get(conversationId);
     if (set && set.has(absPath)) return true;
     const scan = scanSessionFiles(conversationId, { includeBrainArtifacts: true, appDataDir });
@@ -195,7 +280,7 @@ export function createHandlers({ appDataDir = null, prefsPath = undefined, stars
   };
 
   return {
-    getHealth: () => ({ ok: true, version: '0.3.0' }),
+    getHealth: () => ({ ok: true, version: '0.4.0' }),
     getPrefs: () => ({ ok: true, prefs: loadPrefs(prefsPath), defaultExcludePatterns: [...DEFAULT_EXCLUDE_PATTERNS] }),
     updatePrefs: (data) => ({
       ok: true,
@@ -203,6 +288,7 @@ export function createHandlers({ appDataDir = null, prefsPath = undefined, stars
       defaultExcludePatterns: [...DEFAULT_EXCLUDE_PATTERNS],
     }),
     getSessionFiles,
+    getStarredFiles,
     previewFile,
     revealFile,
     toggleStar,
@@ -237,7 +323,7 @@ export async function startStandaloneServer({
       }
     }
 
-    if (req.method === 'GET' && url.pathname === '/') {
+    if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/starred')) {
       res.writeHead(200, { 'Content-Type': MIME_MAP['.html'], 'Cache-Control': 'no-store' });
       res.end(readStatic('index.html'));
       return;
@@ -283,6 +369,9 @@ export async function startStandaloneServer({
         }
         if (url.pathname === '/api/session-files' && (req.method === 'GET' || req.method === 'POST')) {
           return sendJson(res, await handlers.getSessionFiles(data));
+        }
+        if (url.pathname === '/api/starred-files' && (req.method === 'GET' || req.method === 'POST')) {
+          return sendJson(res, await handlers.getStarredFiles(data));
         }
         if (url.pathname === '/api/preview' && req.method === 'POST') {
           const result = await handlers.previewFile(data);
@@ -330,6 +419,7 @@ async function startWithSidecarSdk() {
 
   const noCacheHeaders = { 'Cache-Control': 'no-store' };
   app.page('/', () => new Response(readStatic('index.html'), { contentType: MIME_MAP['.html'], headers: noCacheHeaders }));
+  app.page('/starred', () => new Response(readStatic('index.html'), { contentType: MIME_MAP['.html'], headers: noCacheHeaders }));
   app.page('/app.js', () => new Response(readStatic('app.js'), { contentType: MIME_MAP['.js'], headers: noCacheHeaders }));
   app.page('/styles.css', () => new Response(readStatic('styles.css'), { contentType: MIME_MAP['.css'], headers: noCacheHeaders }));
 
@@ -347,6 +437,11 @@ async function startWithSidecarSdk() {
   app.api(
     '/api/session-files',
     async (data) => jsonRes(await handlers.getSessionFiles(data, app.config.conversationId)),
+    'POST'
+  );
+  app.api(
+    '/api/starred-files',
+    async (data) => jsonRes(await handlers.getStarredFiles(data)),
     'POST'
   );
   app.api(
