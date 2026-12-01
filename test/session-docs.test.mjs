@@ -1,0 +1,265 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+
+import { annotateGitStatus, clearGitRootCache } from '../sidecars/session-docs/lib/git-status.mjs';
+import { DEFAULT_PREFS, loadPrefs, normalizeExtensions, savePrefs } from '../sidecars/session-docs/lib/prefs.mjs';
+import { clearTranscriptCache, scanSessionFiles } from '../sidecars/session-docs/lib/session-scanner.mjs';
+import { startStandaloneServer } from '../sidecars/session-docs/main.mjs';
+
+function makeTempDir(prefix) {
+  return realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+}
+
+function git(args, cwd) {
+  return execFileSync('git', args, {
+    cwd,
+    encoding: 'utf-8',
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: 'Test User',
+      GIT_AUTHOR_EMAIL: 'test@example.com',
+      GIT_COMMITTER_NAME: 'Test User',
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+    },
+  });
+}
+
+test('prefs: defaults to markdown and normalizes custom extensions', () => {
+  const dir = makeTempDir('sd-prefs-');
+  try {
+    const prefsPath = join(dir, 'prefs.json');
+    const initial = loadPrefs(prefsPath);
+    assert.equal(initial.defaultTypePreset, 'markdown');
+    assert.deepEqual(initial.customExtensions, DEFAULT_PREFS.customExtensions);
+
+    assert.deepEqual(normalizeExtensions('md, HTML, .txt md .rst'), ['.md', '.html', '.txt', '.rst']);
+
+    const updated = savePrefs(
+      {
+        defaultTypePreset: 'md_html',
+        customExtensions: 'md, html, txt',
+        defaultGitFilter: 'uncommitted',
+      },
+      prefsPath
+    );
+    assert.equal(updated.defaultTypePreset, 'md_html');
+    assert.equal(updated.defaultGitFilter, 'uncommitted');
+    assert.deepEqual(updated.customExtensions, ['.md', '.html', '.txt']);
+
+    const reloaded = loadPrefs(prefsPath);
+    assert.deepEqual(reloaded, updated);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('scanner + git-status: tracks created/edited/read/artifacts, >40 files, and git committed vs uncommitted', async () => {
+  const root = makeTempDir('sd-full-');
+  try {
+    clearTranscriptCache();
+    clearGitRootCache();
+
+    const repoDir = join(root, 'repo');
+    const appDataDir = join(root, 'appdata');
+    const convId = '11111111-2222-3333-4444-555555555555';
+    const brainDir = join(appDataDir, 'brain', convId);
+    const logsDir = join(brainDir, '.system_generated', 'logs');
+
+    mkdirSync(repoDir, { recursive: true });
+    mkdirSync(logsDir, { recursive: true });
+
+    // Initialize git repository
+    git(['init'], repoDir);
+    writeFileSync(join(repoDir, '.gitignore'), 'ignored-note.md\n', 'utf-8');
+
+    const committedMd = join(repoDir, 'committed-guide.md');
+    const modifiedMd = join(repoDir, '设计文档 v1.md');
+    const codeTs = join(repoDir, 'index.ts');
+    writeFileSync(committedMd, '# Committed\n', 'utf-8');
+    writeFileSync(modifiedMd, '# V1\n', 'utf-8');
+    writeFileSync(codeTs, 'export const a = 1;\n', 'utf-8');
+
+    git(['add', '.'], repoDir);
+    git(['commit', '-m', 'init'], repoDir);
+
+    // Mutate workspace to produce all git states
+    writeFileSync(modifiedMd, '# V2 Modified\n', 'utf-8'); // uncommitted modified (Chinese + space)
+    const untrackedHtml = join(repoDir, 'preview.html');
+    writeFileSync(untrackedHtml, '<h1>Preview</h1>', 'utf-8'); // uncommitted untracked
+    const stagedMd = join(repoDir, 'staged-spec.md');
+    writeFileSync(stagedMd, '# Staged\n', 'utf-8');
+    git(['add', 'staged-spec.md'], repoDir); // uncommitted staged
+    const ignoredMd = join(repoDir, 'ignored-note.md');
+    writeFileSync(ignoredMd, '# Ignored\n', 'utf-8'); // ignored
+
+    // Brain artifact outside git
+    const artifactMd = join(brainDir, 'walkthrough.md');
+    writeFileSync(artifactMd, '# Walkthrough\n', 'utf-8');
+
+    // Also generate 45 extra markdown files to verify there is no 40-file cap
+    const extraDir = join(repoDir, 'notes');
+    mkdirSync(extraDir, { recursive: true });
+    const extraPaths = [];
+    for (let i = 1; i <= 45; i++) {
+      const p = join(extraDir, `doc-${String(i).padStart(2, '0')}.md`);
+      writeFileSync(p, `# Doc ${i}\n`, 'utf-8');
+      extraPaths.push(p);
+    }
+
+    // Build transcript.jsonl
+    const steps = [
+      { type: 'USER_INPUT', content: 'Create docs and inspect code', created_at: '2026-12-01T10:00:00Z' },
+      {
+        type: 'PLANNER_RESPONSE',
+        created_at: '2026-12-01T10:00:05Z',
+        content: `Updated [guide](file://${committedMd})`,
+        tool_calls: [
+          { name: 'read_file', args: { Path: committedMd } },
+          { name: 'edit_file', args: { Path: modifiedMd } },
+          { name: 'write_file', args: { Path: untrackedHtml } },
+          { name: 'write_file', args: { Path: stagedMd } },
+          { name: 'write_file', args: { Path: ignoredMd } },
+          { name: 'edit_file', args: { Path: codeTs } },
+        ],
+      },
+      { type: 'USER_INPUT', content: 'Generate 45 notes', created_at: '2026-12-01T10:01:00Z' },
+      {
+        type: 'PLANNER_RESPONSE',
+        created_at: '2026-12-01T10:01:10Z',
+        content: 'Done',
+        tool_calls: extraPaths.map((p) => ({ name: 'write_file', args: { Path: p } })),
+      },
+    ];
+
+    writeFileSync(
+      join(logsDir, 'transcript.jsonl'),
+      steps.map((s) => JSON.stringify(s)).join('\n') + '\n',
+      'utf-8'
+    );
+
+    const scan = scanSessionFiles(convId, {
+      workspaceUris: [`file://${repoDir}`],
+      includeBrainArtifacts: true,
+      appDataDir,
+    });
+
+    // 6 initial + 1 brain artifact + 45 extra = 52 files
+    assert.equal(scan.files.length, 52);
+
+    const annotated = await annotateGitStatus(scan.files);
+    const byPath = new Map(annotated.map((f) => [f.path, f]));
+
+    assert.equal(byPath.get(committedMd).gitState, 'committed');
+    assert.equal(byPath.get(committedMd).primaryAction, 'read');
+    assert.equal(byPath.get(committedMd).isGenerated, false);
+
+    assert.equal(byPath.get(modifiedMd).gitState, 'uncommitted');
+    assert.equal(byPath.get(modifiedMd).gitDetail, 'modified');
+    assert.equal(byPath.get(modifiedMd).primaryAction, 'edited');
+    assert.equal(byPath.get(modifiedMd).isGenerated, true);
+
+    assert.equal(byPath.get(untrackedHtml).gitState, 'uncommitted');
+    assert.equal(byPath.get(untrackedHtml).gitDetail, 'untracked');
+    assert.equal(byPath.get(untrackedHtml).primaryAction, 'created');
+    assert.equal(byPath.get(untrackedHtml).ext, '.html');
+
+    assert.equal(byPath.get(stagedMd).gitState, 'uncommitted');
+    assert.equal(byPath.get(stagedMd).gitDetail, 'staged');
+
+    assert.equal(byPath.get(ignoredMd).gitState, 'ignored');
+
+    assert.equal(byPath.get(artifactMd).gitState, 'non-git');
+    assert.equal(byPath.get(artifactMd).isArtifact, true);
+    assert.equal(byPath.get(artifactMd).displayDir, 'artifacts');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('http server: enforces token auth, returns session files, and blocks non-session preview reads', async () => {
+  const root = makeTempDir('sd-http-');
+  const token = 'secret-test-token';
+  const convId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+  const appDataDir = join(root, 'appdata');
+  const brainDir = join(appDataDir, 'brain', convId);
+  const logsDir = join(brainDir, '.system_generated', 'logs');
+  mkdirSync(logsDir, { recursive: true });
+
+  const sessionDoc = join(root, 'report.md');
+  const secretExternal = join(root, 'outside-session.md');
+  writeFileSync(sessionDoc, '# Session Report\nHello world\n', 'utf-8');
+  writeFileSync(secretExternal, '# Secret\n', 'utf-8');
+
+  writeFileSync(
+    join(logsDir, 'transcript.jsonl'),
+    JSON.stringify({
+      type: 'PLANNER_RESPONSE',
+      tool_calls: [{ name: 'write_file', args: { Path: sessionDoc } }],
+    }) + '\n',
+    'utf-8'
+  );
+
+  const srv = await startStandaloneServer({
+    port: 0,
+    token,
+    appDataDir,
+    prefsPath: join(root, 'prefs.json'),
+  });
+
+  try {
+    const base = `http://127.0.0.1:${srv.port}`;
+
+    // Unauthorized without token
+    const unauth = await fetch(`${base}/api/session-files`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ conversationId: convId }),
+    });
+    assert.equal(unauth.status, 401);
+
+    // Authorized session-files request
+    const okRes = await fetch(`${base}/api/session-files`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Sidecar-Token': token,
+      },
+      body: JSON.stringify({ conversationId: convId }),
+    });
+    assert.equal(okRes.status, 200);
+    const payload = await okRes.json();
+    assert.equal(payload.files.length, 1);
+    assert.equal(payload.files[0].name, 'report.md');
+
+    // Authorized preview of session file succeeds
+    const prevOk = await fetch(`${base}/api/preview`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Sidecar-Token': token,
+      },
+      body: JSON.stringify({ conversationId: convId, path: sessionDoc }),
+    });
+    assert.equal(prevOk.status, 200);
+    const prevJson = await prevOk.json();
+    assert.match(prevJson.content, /Session Report/);
+
+    // Preview of file outside session is forbidden (403)
+    const prevDeny = await fetch(`${base}/api/preview`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Sidecar-Token': token,
+      },
+      body: JSON.stringify({ conversationId: convId, path: secretExternal }),
+    });
+    assert.equal(prevDeny.status, 403);
+  } finally {
+    await srv.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

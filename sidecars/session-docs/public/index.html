@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Session Docs</title>
+  <script src="/preload.js"></script>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app" class="app">
+    <header class="header">
+      <div class="header-left">
+        <span class="header-title" data-i18n="title">Session Docs</span>
+        <span id="count-badge" class="count-badge">0 / 0</span>
+      </div>
+      <div class="header-actions">
+        <button id="btn-refresh" class="icon-btn" title="刷新" aria-label="Refresh">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M13.5 8a5.5 5.5 0 1 1-1.3-3.55" />
+            <path d="M13.5 2.5v2.7h-2.7" />
+          </svg>
+        </button>
+        <button id="btn-settings" class="icon-btn" title="设置" aria-label="Settings">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="8" cy="8" r="2.4" />
+            <path d="M13.3 8a5.3 5.3 0 0 0-.08-.9l1.4-1.08-1.34-2.32-1.66.66a5.4 5.4 0 0 0-1.56-.9L9.8 1.7H7.12l-.26 1.76a5.4 5.4 0 0 0-1.56.9l-1.66-.66-1.34 2.32 1.4 1.08a5.3 5.3 0 0 0 0 1.8l-1.4 1.08 1.34 2.32 1.66-.66a5.4 5.4 0 0 0 1.56.9l.26 1.76H9.8l.26-1.76a5.4 5.4 0 0 0 1.56-.9l1.66.66 1.34-2.32-1.4-1.08c.05-.3.08-.6.08-.9z" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <section class="controls">
+      <div class="search-wrap">
+        <svg class="search-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+          <circle cx="7" cy="7" r="4.5" />
+          <path d="M10.5 10.5L14 14" />
+        </svg>
+        <input id="search-input" type="search" autocomplete="off" spellcheck="false" placeholder="筛选文件名或路径..." />
+      </div>
+
+      <div class="filter-row" id="type-filters" role="group" aria-label="File Type"></div>
+      <div class="filter-row" id="git-filters" role="group" aria-label="Git Status"></div>
+
+      <div class="toolbar-row">
+        <div class="source-pills" id="source-filters" role="group" aria-label="Source"></div>
+        <select id="sort-select" class="sort-select" aria-label="Sort">
+          <option value="recent">最近涉及</option>
+          <option value="turn">按轮次</option>
+          <option value="name">按文件名</option>
+        </select>
+      </div>
+    </section>
+
+    <main id="file-list" class="file-list" aria-live="polite"></main>
+
+    <div id="settings-drawer" class="drawer hidden" role="dialog" aria-label="Settings">
+      <div class="drawer-header">
+        <span class="drawer-title" data-i18n="settingsTitle">筛选设置</span>
+        <button id="btn-close-settings" class="icon-btn" aria-label="Close">×</button>
+      </div>
+      <div class="drawer-body settings-body">
+        <label class="field">
+          <span class="field-label" data-i18n="defaultTypeLabel">默认文件类型</span>
+          <select id="pref-default-type">
+            <option value="markdown">Markdown (.md)</option>
+            <option value="html">HTML (.html)</option>
+            <option value="md_html">MD + HTML</option>
+            <option value="custom">自定义扩展名</option>
+            <option value="all">全部文件</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-label" data-i18n="customExtLabel">自定义扩展名（逗号或空格分隔）</span>
+          <input id="pref-custom-ext" type="text" placeholder=".md, .html, .txt" />
+        </label>
+
+        <label class="field">
+          <span class="field-label" data-i18n="defaultGitLabel">默认 Git 状态筛选</span>
+          <select id="pref-default-git">
+            <option value="all">全部状态</option>
+            <option value="uncommitted">仅未提交</option>
+            <option value="committed">仅已提交</option>
+            <option value="non-git">仅非 Git / 产物</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-label" data-i18n="defaultSourceLabel">默认来源筛选</span>
+          <select id="pref-default-source">
+            <option value="all">全部涉及</option>
+            <option value="generated">仅模型生成/修改</option>
+            <option value="created">仅模型新建</option>
+          </select>
+        </label>
+
+        <label class="checkbox-field">
+          <input id="pref-include-artifacts" type="checkbox" />
+          <span data-i18n="includeArtifactsLabel">包含当前会话 Artifacts（brain 目录）</span>
+        </label>
+
+        <label class="checkbox-field">
+          <input id="pref-show-missing" type="checkbox" />
+          <span data-i18n="showMissingLabel">显示已删除的文件记录</span>
+        </label>
+
+        <label class="field">
+          <span class="field-label" data-i18n="langLabel">界面语言</span>
+          <select id="pref-lang">
+            <option value="auto">跟随系统 (Auto)</option>
+            <option value="zh">简体中文</option>
+            <option value="en">English</option>
+          </select>
+        </label>
+
+        <div class="settings-footer">
+          <button id="btn-save-settings" class="primary-btn" data-i18n="save">保存设置</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="preview-drawer" class="drawer hidden" role="dialog" aria-label="Preview">
+      <div class="drawer-header">
+        <div class="preview-title-wrap">
+          <span id="preview-filename" class="drawer-title"></span>
+          <span id="preview-meta" class="preview-meta"></span>
+        </div>
+        <div class="preview-actions">
+          <button id="btn-preview-mode" class="text-btn">源码</button>
+          <button id="btn-preview-native" class="text-btn">原生打开</button>
+          <button id="btn-preview-reveal" class="text-btn">访达</button>
+          <button id="btn-close-preview" class="icon-btn" aria-label="Close">×</button>
+        </div>
+      </div>
+      <div id="preview-body" class="drawer-body preview-body"></div>
+    </div>
+
+    <div id="toast" class="toast hidden" role="status"></div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

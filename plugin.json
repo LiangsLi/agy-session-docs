@@ -1,0 +1,18 @@
+{
+  "name": "agy-session-docs",
+  "displayName": "Session Docs",
+  "version": "0.1.0",
+  "description": "Lightweight Antigravity side-pane filter for Markdown, HTML, and configurable document files touched or generated in the current session, with Git committed/uncommitted status filtering.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "LiangsLi",
+    "url": "https://github.com/LiangsLi"
+  },
+  "homepage": "https://github.com/LiangsLi/agy-session-docs",
+  "repository": "https://github.com/LiangsLi/agy-session-docs",
+  "suggestedPrompts": [
+    "Open the Session Docs side pane to browse Markdown files from this session",
+    "Filter uncommitted Markdown and HTML documents generated in this conversation",
+    "Find and open a previously generated document from earlier turns"
+  ]
+}

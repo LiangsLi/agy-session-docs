@@ -1,0 +1,93 @@
+# Session Docs (`agy-session-docs`)
+
+轻量级 **Google Antigravity App（2.x）** 右侧辅助栏插件（`SIDECAR_UI_ENTRYPOINT_AUX_PANE`）：自动追踪当前对话 session 中涉及和生成的所有文件，**默认只筛选 Markdown**，支持一键切换 **HTML / MD + HTML / 自定义扩展名 / 全部文件**，并按 **Git 已提交 / 未提交** 与 **来源（新建 / 修改 / 产物 / 读取）** 精准过滤。
+
+> **Zero dependencies · 100% Local · Non-invasive**: 纯 Node.js（>= 20）+ 原生 `sidecar_sdk`，零第三方 npm 依赖，不修改 Antigravity 客户端文件，只读解析当前会话的 `transcript.jsonl` 与 `brain/<conversationId>` 产物目录。
+
+---
+
+## 解决什么问题？
+
+在多轮长对话中，Agent 往往会修改几十个代码文件，同时穿插生成若干 Markdown 设计稿、分析报告或 HTML 预览页。原生 Review 面板会混入大量代码改动，翻找之前生成的文档非常耗时。
+
+**Session Docs** 专注于把「当前会话的文档资产」从海量代码变更中剥离出来：
+
+- **默认聚焦 Markdown**：打开即只看 `.md` / `.mdx` / `.markdown`，一键切换 `HTML`、`MD + HTML`、`自定义扩展名` 或 `全部文件`。
+- **Git 提交状态筛选**：一键过滤 **未提交**（含未跟踪 / 已修改 / 已暂存）、**已提交**（已入库且工作区干净）、**非 Git / 会话产物**，并支持中文文件名与多仓库路径。
+- **来源与轮次追踪**：识别并标注模型 `新建`、`修改`、`产物`、`读取`、`提及` 动作与对应对话轮次，无 40 条数量上限。
+- **原生联动 + 轻量预览**：
+  - 点击列表行直接调用 `window.sidecar.ui.toggleAuxPane({ tabType: 'fileView', uri })` 在 Antigravity 原生标签页打开。
+  - 点击「预览」可在侧边栏内快速渲染查看 Markdown / 沙箱预览 HTML 或切换源码。
+  - 一键在系统文件管理器（macOS 访达 / Windows 资源管理器）中定位或复制路径。
+- **可持久化筛选设置**：支持在面板设置里修改默认文件类型、自定义扩展名列表、默认 Git/来源筛选与中英文界面。
+
+---
+
+## 安装方式
+
+### 方式一：通过 `agy` CLI 安装
+
+```bash
+agy plugin install https://github.com/LiangsLi/agy-session-docs
+```
+
+### 方式二：克隆到全局插件目录
+
+```bash
+git clone https://github.com/LiangsLi/agy-session-docs.git ~/.gemini/config/plugins/agy-session-docs
+```
+
+### 方式三：本地开发软链
+
+```bash
+git clone https://github.com/LiangsLi/agy-session-docs.git ~/codes/agy-session-docs
+ln -s ~/codes/agy-session-docs ~/.gemini/config/plugins/agy-session-docs
+```
+
+安装完成后：
+1. 在 Antigravity App 中打开 **Customizations → Installed**，确认 **Session Docs** 已启用；
+2. 点击右侧辅助栏顶部的 **`+`** 按钮，选择 **Session Docs** 即可打开。
+
+---
+
+## 本地调试与测试
+
+运行单元测试与集成测试（需要 Node.js >= 20）：
+
+```bash
+node --test test/session-docs.test.mjs
+```
+
+独立启动 Web 界面用于浏览器调试：
+
+```bash
+node sidecars/session-docs/main.mjs --standalone-port=49210
+# 浏览器访问 http://127.0.0.1:49210/?conversationId=<your-conversation-id>
+```
+
+---
+
+## 项目结构
+
+```text
+agy-session-docs/
+├── plugin.json                             # Antigravity 插件清单
+├── assets/logo.svg                         # 插件图标
+├── sidecars/session-docs/
+│   ├── sidecar.json                        # AUX_PANE Sidecar 配置
+│   ├── package.json                        # ES Module 定义（零外部依赖）
+│   ├── main.mjs                            # Sidecar 服务入口（支持 sidecar_sdk 与独立模式）
+│   ├── lib/
+│   │   ├── session-scanner.mjs             # transcript.jsonl 与 brain 产物扫描器
+│   │   ├── git-status.mjs                  # 批量 Git 状态检测（已提交 / 未提交 / 忽略 / 非Git）
+│   │   └── prefs.mjs                       # 用户筛选偏好持久化
+│   └── public/
+│       ├── index.html                      # 侧边栏主界面
+│       ├── styles.css                      # 跟随宿主亮/暗主题的紧凑样式
+│       └── app.js                          # 筛选交互、原生打开与轻量预览
+└── test/session-docs.test.mjs              # Node 原生测试套件
+```
+
+## License
+
+[MIT](./LICENSE)

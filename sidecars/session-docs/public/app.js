@@ -1,0 +1,888 @@
+(() => {
+  const MD_EXTS = new Set(['.md', '.mdx', '.markdown']);
+  const HTML_EXTS = new Set(['.html', '.htm']);
+  const MD_HTML_EXTS = new Set([...MD_EXTS, ...HTML_EXTS]);
+
+  const I18N = {
+    zh: {
+      title: 'Session Docs',
+      searchPlaceholder: '筛选文件名或路径... (按 / 聚焦)',
+      typeMarkdown: 'Markdown',
+      typeHtml: 'HTML',
+      typeMdHtml: 'MD + HTML',
+      typeCustom: '自定义',
+      typeAll: '全部文件',
+      gitAll: '全部状态',
+      gitUncommitted: '未提交',
+      gitCommitted: '已提交',
+      gitNonGit: '非Git/产物',
+      srcAll: '全部涉及',
+      srcGenerated: '仅生成/修改',
+      srcCreated: '仅新建',
+      sortRecent: '最近涉及',
+      sortTurn: '按轮次',
+      sortName: '按文件名',
+      actionCreated: '新建',
+      actionEdited: '修改',
+      actionArtifact: '产物',
+      actionCommand: '命令产出',
+      actionRead: '读取',
+      actionMentioned: '提及',
+      gitTagUncommitted: '未提交',
+      gitTagUntracked: '未跟踪',
+      gitTagModified: '已修改',
+      gitTagStaged: '已暂存',
+      gitTagDeleted: '已删除',
+      gitTagRenamed: '重命名',
+      gitTagCommitted: '已提交',
+      gitTagIgnored: '已忽略',
+      gitTagArtifact: '会话产物',
+      gitTagNonGit: '非Git',
+      turnLabel: (n) => `第 ${n} 轮`,
+      btnPreview: '预览',
+      btnReveal: '访达',
+      btnCopy: '路径',
+      btnNative: '原生打开',
+      modeRaw: '源码',
+      modeRender: '预览',
+      settingsTitle: '筛选设置',
+      defaultTypeLabel: '默认文件类型',
+      customExtLabel: '自定义扩展名（逗号或空格分隔）',
+      defaultGitLabel: '默认 Git 状态筛选',
+      defaultSourceLabel: '默认来源筛选',
+      includeArtifactsLabel: '包含当前会话 Artifacts（brain 目录）',
+      showMissingLabel: '显示已删除的文件记录',
+      langLabel: '界面语言',
+      save: '保存设置',
+      saved: '设置已保存',
+      copied: '已复制路径',
+      revealed: '已在文件管理器中定位',
+      openedNative: (name) => `已在原生标签页打开 ${name}`,
+      nativeUnavailable: '当前环境不支持原生标签页，已打开内联预览',
+      noConvTitle: '未检测到当前会话',
+      noConvDesc: '请在一个 Antigravity 对话中打开此侧边栏面板。',
+      emptyAllTitle: '本会话暂无涉及的文件',
+      emptyAllDesc: '当模型新建、修改或读取文档后，这里会自动更新。',
+      emptyFilteredTitle: '当前筛选条件下没有匹配文档',
+      emptyFilteredDesc: (total) => `本会话共有 ${total} 个文件，可切换上方文件类型或 Git 状态筛选。`,
+      resetFilters: '显示全部文件',
+      switchToMdHtml: '切换 MD + HTML',
+      justNow: '刚刚',
+      minsAgo: (n) => `${n}分钟前`,
+      hoursAgo: (n) => `${n}小时前`,
+      daysAgo: (n) => `${n}天前`,
+      truncatedNotice: '（文件超过 1MB，已截断显示）',
+    },
+    en: {
+      title: 'Session Docs',
+      searchPlaceholder: 'Filter by filename or path... (/ to focus)',
+      typeMarkdown: 'Markdown',
+      typeHtml: 'HTML',
+      typeMdHtml: 'MD + HTML',
+      typeCustom: 'Custom',
+      typeAll: 'All Files',
+      gitAll: 'All Git',
+      gitUncommitted: 'Uncommitted',
+      gitCommitted: 'Committed',
+      gitNonGit: 'Non-Git / Artifacts',
+      srcAll: 'All Touched',
+      srcGenerated: 'Generated / Edited',
+      srcCreated: 'Created Only',
+      sortRecent: 'Most Recent',
+      sortTurn: 'By Turn',
+      sortName: 'By Name',
+      actionCreated: 'Created',
+      actionEdited: 'Edited',
+      actionArtifact: 'Artifact',
+      actionCommand: 'Command',
+      actionRead: 'Read',
+      actionMentioned: 'Mentioned',
+      gitTagUncommitted: 'Uncommitted',
+      gitTagUntracked: 'Untracked',
+      gitTagModified: 'Modified',
+      gitTagStaged: 'Staged',
+      gitTagDeleted: 'Deleted',
+      gitTagRenamed: 'Renamed',
+      gitTagCommitted: 'Committed',
+      gitTagIgnored: 'Ignored',
+      gitTagArtifact: 'Artifact',
+      gitTagNonGit: 'Non-Git',
+      turnLabel: (n) => `Turn ${n}`,
+      btnPreview: 'Preview',
+      btnReveal: 'Reveal',
+      btnCopy: 'Copy',
+      btnNative: 'Open Tab',
+      modeRaw: 'Source',
+      modeRender: 'Render',
+      settingsTitle: 'Filter Settings',
+      defaultTypeLabel: 'Default File Type',
+      customExtLabel: 'Custom Extensions (comma or space separated)',
+      defaultGitLabel: 'Default Git Status',
+      defaultSourceLabel: 'Default Source Filter',
+      includeArtifactsLabel: 'Include Session Artifacts (brain folder)',
+      showMissingLabel: 'Show deleted file entries',
+      langLabel: 'Language',
+      save: 'Save Settings',
+      saved: 'Settings saved',
+      copied: 'Path copied',
+      revealed: 'Revealed in file manager',
+      openedNative: (name) => `Opened ${name} in native tab`,
+      nativeUnavailable: 'Native tab unavailable, opened inline preview',
+      noConvTitle: 'No active conversation detected',
+      noConvDesc: 'Open this side pane from an Antigravity conversation.',
+      emptyAllTitle: 'No files touched in this session yet',
+      emptyAllDesc: 'Files created, edited, or read by the agent will appear here automatically.',
+      emptyFilteredTitle: 'No documents match current filters',
+      emptyFilteredDesc: (total) => `${total} total file(s) in this session. Try switching file type or Git status filters.`,
+      resetFilters: 'Show All Files',
+      switchToMdHtml: 'Switch to MD + HTML',
+      justNow: 'Just now',
+      minsAgo: (n) => `${n}m ago`,
+      hoursAgo: (n) => `${n}h ago`,
+      daysAgo: (n) => `${n}d ago`,
+      truncatedNotice: '(Truncated at 1MB)',
+    },
+  };
+
+  const state = {
+    conversationId: '',
+    workspaceUris: [],
+    allFiles: [],
+    prefs: {
+      defaultTypePreset: 'markdown',
+      customExtensions: ['.md', '.mdx', '.markdown', '.html', '.htm'],
+      defaultGitFilter: 'all',
+      defaultSourceFilter: 'all',
+      includeBrainArtifacts: true,
+      showMissingFiles: false,
+      sortBy: 'recent',
+      lang: 'auto',
+    },
+    typeFilter: 'markdown',
+    gitFilter: 'all',
+    sourceFilter: 'all',
+    sortBy: 'recent',
+    query: '',
+    initializedFromPrefs: false,
+    loading: false,
+    previewFile: null,
+    previewContent: '',
+    previewTruncated: false,
+    previewRaw: false,
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  function getLang() {
+    if (state.prefs.lang === 'zh' || state.prefs.lang === 'en') return state.prefs.lang;
+    const nav = (navigator.language || 'en').toLowerCase();
+    return nav.startsWith('zh') ? 'zh' : 'en';
+  }
+
+  function t(key, ...args) {
+    const dict = I18N[getLang()] || I18N.en;
+    const val = dict[key];
+    return typeof val === 'function' ? val(...args) : val ?? key;
+  }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.classList.remove('hidden');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.add('hidden'), 1800);
+  }
+
+  async function apiPost(path, body = {}) {
+    const fetcher = window.sidecar?.fetch || ((u, opts) => fetch(u, opts));
+    const res = await fetcher(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+    return data;
+  }
+
+  function matchesType(file, preset) {
+    const ext = (file.ext || '').toLowerCase();
+    if (preset === 'all') return true;
+    if (preset === 'markdown') return MD_EXTS.has(ext);
+    if (preset === 'html') return HTML_EXTS.has(ext);
+    if (preset === 'md_html') return MD_HTML_EXTS.has(ext);
+    if (preset === 'custom') {
+      const customSet = new Set((state.prefs.customExtensions || []).map((e) => e.toLowerCase()));
+      return customSet.has(ext);
+    }
+    return true;
+  }
+
+  function matchesGit(file, gitFilter) {
+    if (gitFilter === 'all') return true;
+    if (gitFilter === 'uncommitted') return file.gitState === 'uncommitted';
+    if (gitFilter === 'committed') return file.gitState === 'committed';
+    if (gitFilter === 'non-git') return file.gitState === 'non-git' || file.gitState === 'ignored';
+    return true;
+  }
+
+  function matchesSource(file, sourceFilter) {
+    if (sourceFilter === 'all') return true;
+    if (sourceFilter === 'generated') return Boolean(file.isGenerated);
+    if (sourceFilter === 'created') return (file.actions || []).includes('created') || Boolean(file.isArtifact);
+    return true;
+  }
+
+  function matchesQuery(file, q) {
+    if (!q) return true;
+    const lower = q.toLowerCase();
+    return (
+      (file.name || '').toLowerCase().includes(lower) ||
+      (file.displayDir || '').toLowerCase().includes(lower) ||
+      (file.path || '').toLowerCase().includes(lower)
+    );
+  }
+
+  function getBaseFiles() {
+    if (state.prefs.showMissingFiles) return state.allFiles;
+    return state.allFiles.filter((f) => f.exists);
+  }
+
+  function getFilteredFiles() {
+    const base = getBaseFiles();
+    const list = base.filter(
+      (f) =>
+        matchesType(f, state.typeFilter) &&
+        matchesGit(f, state.gitFilter) &&
+        matchesSource(f, state.sourceFilter) &&
+        matchesQuery(f, state.query)
+    );
+
+    const sorted = [...list];
+    if (state.sortBy === 'name') {
+      sorted.sort((a, b) => a.name.localeCompare(b.name));
+    } else if (state.sortBy === 'turn') {
+      sorted.sort((a, b) => (b.lastTurn - a.lastTurn) || (b.lastSeq - a.lastSeq));
+    } else {
+      sorted.sort((a, b) => (b.mtimeMs - a.mtimeMs) || (b.lastSeq - a.lastSeq));
+    }
+    return sorted;
+  }
+
+  function formatRelativeTime(mtimeMs) {
+    if (!mtimeMs) return '';
+    const diffSec = Math.max(0, Math.floor((Date.now() - mtimeMs) / 1000));
+    if (diffSec < 45) return t('justNow');
+    const mins = Math.floor(diffSec / 60);
+    if (mins < 60) return t('minsAgo', mins);
+    const hours = Math.floor(mins / 60);
+    if (hours < 24) return t('hoursAgo', hours);
+    return t('daysAgo', Math.floor(hours / 24));
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  // Compact zero-dependency Markdown renderer (XSS-safe: all raw HTML escaped first)
+  function renderMarkdown(md) {
+    const lines = String(md || '').replace(/\r\n/g, '\n').split('\n');
+    const out = [];
+    let inCode = false;
+    let codeBuf = [];
+    let inUl = false;
+    let inOl = false;
+
+    const closeLists = () => {
+      if (inUl) { out.push('</ul>'); inUl = false; }
+      if (inOl) { out.push('</ol>'); inOl = false; }
+    };
+
+    const inline = (raw) => {
+      let s = escapeHtml(raw);
+      s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
+      s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+      s = s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+      s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+      return s;
+    };
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (line.trim().startsWith('```')) {
+        closeLists();
+        if (!inCode) {
+          inCode = true;
+          codeBuf = [];
+        } else {
+          out.push(`<pre><code>${escapeHtml(codeBuf.join('\n'))}</code></pre>`);
+          inCode = false;
+        }
+        continue;
+      }
+      if (inCode) {
+        codeBuf.push(line);
+        continue;
+      }
+      if (!line.trim()) {
+        closeLists();
+        continue;
+      }
+
+      const hMatch = /^(#{1,4})\s+(.+)$/.exec(line);
+      if (hMatch) {
+        closeLists();
+        const level = hMatch[1].length;
+        out.push(`<h${level}>${inline(hMatch[2])}</h${level}>`);
+        continue;
+      }
+
+      if (/^>\s?/.test(line)) {
+        closeLists();
+        out.push(`<blockquote>${inline(line.replace(/^>\s?/, ''))}</blockquote>`);
+        continue;
+      }
+
+      const ulMatch = /^\s*[-*+]\s+(.+)$/.exec(line);
+      if (ulMatch) {
+        if (inOl) { out.push('</ol>'); inOl = false; }
+        if (!inUl) { out.push('<ul>'); inUl = true; }
+        let content = ulMatch[1];
+        content = content.replace(/^\[x\]\s+/i, '☑ ').replace(/^\[\s\]\s+/, '☐ ');
+        out.push(`<li>${inline(content)}</li>`);
+        continue;
+      }
+
+      const olMatch = /^\s*\d+\.\s+(.+)$/.exec(line);
+      if (olMatch) {
+        if (inUl) { out.push('</ul>'); inUl = false; }
+        if (!inOl) { out.push('<ol>'); inOl = true; }
+        out.push(`<li>${inline(olMatch[1])}</li>`);
+        continue;
+      }
+
+      if (line.includes('|') && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])) {
+        closeLists();
+        const parseRow = (r) => r.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+        const headers = parseRow(line);
+        i += 2;
+        const rows = [];
+        while (i < lines.length && lines[i].includes('|') && lines[i].trim()) {
+          rows.push(parseRow(lines[i]));
+          i++;
+        }
+        i--;
+        out.push(
+          '<table><thead><tr>' +
+          headers.map((h) => `<th>${inline(h)}</th>`).join('') +
+          '</tr></thead><tbody>' +
+          rows.map((r) => '<tr>' + r.map((c) => `<td>${inline(c)}</td>`).join('') + '</tr>').join('') +
+          '</tbody></table>'
+        );
+        continue;
+      }
+
+      closeLists();
+      out.push(`<p>${inline(line)}</p>`);
+    }
+
+    closeLists();
+    if (inCode) {
+      out.push(`<pre><code>${escapeHtml(codeBuf.join('\n'))}</code></pre>`);
+    }
+    return out.join('\n');
+  }
+
+  function getActionBadge(file) {
+    const map = {
+      created: { label: t('actionCreated'), cls: 'pill-created' },
+      edited: { label: t('actionEdited'), cls: 'pill-edited' },
+      artifact: { label: t('actionArtifact'), cls: 'pill-artifact' },
+      command: { label: t('actionCommand'), cls: 'pill-command' },
+      read: { label: t('actionRead'), cls: 'pill-read' },
+      mentioned: { label: t('actionMentioned'), cls: 'pill-mentioned' },
+    };
+    return map[file.primaryAction] || map.mentioned;
+  }
+
+  function getGitBadge(file) {
+    if (file.gitState === 'uncommitted') {
+      const detailMap = {
+        untracked: t('gitTagUntracked'),
+        modified: t('gitTagModified'),
+        staged: t('gitTagStaged'),
+        deleted: t('gitTagDeleted'),
+        renamed: t('gitTagRenamed'),
+      };
+      const detail = detailMap[file.gitDetail] || '';
+      return {
+        label: detail ? `${t('gitTagUncommitted')} ${detail}` : t('gitTagUncommitted'),
+        cls: 'pill-uncommitted',
+      };
+    }
+    if (file.gitState === 'committed') {
+      return { label: t('gitTagCommitted'), cls: 'pill-committed' };
+    }
+    if (file.gitState === 'ignored') {
+      return { label: t('gitTagIgnored'), cls: 'pill-ignored' };
+    }
+    return {
+      label: file.isArtifact ? t('gitTagArtifact') : t('gitTagNonGit'),
+      cls: 'pill-nongit',
+    };
+  }
+
+  function applyStaticI18n() {
+    $('search-input').placeholder = t('searchPlaceholder');
+    const sortSel = $('sort-select');
+    sortSel.options[0].textContent = t('sortRecent');
+    sortSel.options[1].textContent = t('sortTurn');
+    sortSel.options[2].textContent = t('sortName');
+    $('btn-preview-native').textContent = t('btnNative');
+    $('btn-preview-reveal').textContent = t('btnReveal');
+    document.querySelectorAll('[data-i18n]').forEach((el) => {
+      const k = el.getAttribute('data-i18n');
+      if (k && I18N[getLang()]?.[k]) {
+        el.textContent = t(k);
+      }
+    });
+  }
+
+  function renderFilters() {
+    const base = getBaseFiles();
+    const bySourceAndQuery = base.filter(
+      (f) => matchesSource(f, state.sourceFilter) && matchesQuery(f, state.query)
+    );
+
+    const typeItems = [
+      { id: 'markdown', label: t('typeMarkdown') },
+      { id: 'html', label: t('typeHtml') },
+      { id: 'md_html', label: t('typeMdHtml') },
+      { id: 'custom', label: t('typeCustom') },
+      { id: 'all', label: t('typeAll') },
+    ];
+
+    const typeContainer = $('type-filters');
+    typeContainer.innerHTML = '';
+    for (const item of typeItems) {
+      const count = bySourceAndQuery.filter(
+        (f) => matchesType(f, item.id) && matchesGit(f, state.gitFilter)
+      ).length;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `chip${state.typeFilter === item.id ? ' active' : ''}`;
+      btn.innerHTML = `<span>${escapeHtml(item.label)}</span><span class="chip-count">${count}</span>`;
+      btn.addEventListener('click', () => {
+        state.typeFilter = item.id;
+        render();
+      });
+      typeContainer.appendChild(btn);
+    }
+
+    const byTypeSourceQuery = bySourceAndQuery.filter((f) => matchesType(f, state.typeFilter));
+    const gitItems = [
+      { id: 'all', label: t('gitAll') },
+      { id: 'uncommitted', label: t('gitUncommitted') },
+      { id: 'committed', label: t('gitCommitted') },
+      { id: 'non-git', label: t('gitNonGit') },
+    ];
+
+    const gitContainer = $('git-filters');
+    gitContainer.innerHTML = '';
+    for (const item of gitItems) {
+      const count = byTypeSourceQuery.filter((f) => matchesGit(f, item.id)).length;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `chip${state.gitFilter === item.id ? ' active' : ''}`;
+      btn.innerHTML = `<span>${escapeHtml(item.label)}</span><span class="chip-count">${count}</span>`;
+      btn.addEventListener('click', () => {
+        state.gitFilter = item.id;
+        render();
+      });
+      gitContainer.appendChild(btn);
+    }
+
+    const srcItems = [
+      { id: 'all', label: t('srcAll') },
+      { id: 'generated', label: t('srcGenerated') },
+      { id: 'created', label: t('srcCreated') },
+    ];
+    const srcContainer = $('source-filters');
+    srcContainer.innerHTML = '';
+    for (const item of srcItems) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `chip compact${state.sourceFilter === item.id ? ' active' : ''}`;
+      btn.textContent = item.label;
+      btn.addEventListener('click', () => {
+        state.sourceFilter = item.id;
+        render();
+      });
+      srcContainer.appendChild(btn);
+    }
+
+    $('sort-select').value = state.sortBy;
+  }
+
+  function openNativeTab(file) {
+    if (!file?.uri) return;
+    if (window.parent !== window && window.sidecar?.ui?.toggleAuxPane) {
+      window.sidecar.ui.toggleAuxPane({ tabType: 'fileView', uri: file.uri });
+      showToast(t('openedNative', file.name));
+    } else {
+      showToast(t('nativeUnavailable'));
+      openInlinePreview(file);
+    }
+  }
+
+  async function copyPath(file) {
+    try {
+      await navigator.clipboard.writeText(file.path);
+      showToast(t('copied'));
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = file.path;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      showToast(t('copied'));
+    }
+  }
+
+  async function revealFile(file) {
+    try {
+      await apiPost('/api/reveal', {
+        conversationId: state.conversationId,
+        path: file.path,
+      });
+      showToast(t('revealed'));
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function openInlinePreview(file) {
+    state.previewFile = file;
+    state.previewRaw = false;
+    $('preview-filename').textContent = file.name;
+    $('preview-meta').textContent = file.displayDir;
+    $('preview-body').innerHTML = '<div class="empty-state">Loading...</div>';
+    $('preview-drawer').classList.remove('hidden');
+
+    try {
+      const res = await apiPost('/api/preview', {
+        conversationId: state.conversationId,
+        path: file.path,
+      });
+      state.previewContent = res.content || '';
+      state.previewTruncated = Boolean(res.truncated);
+      renderPreviewBody();
+    } catch (err) {
+      $('preview-body').innerHTML = `<div class="empty-state">${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  function renderPreviewBody() {
+    const file = state.previewFile;
+    if (!file) return;
+    const body = $('preview-body');
+    const ext = (file.ext || '').toLowerCase();
+    const canRender = MD_EXTS.has(ext) || HTML_EXTS.has(ext);
+    const modeBtn = $('btn-preview-mode');
+    modeBtn.style.display = canRender ? '' : 'none';
+    modeBtn.textContent = state.previewRaw ? t('modeRender') : t('modeRaw');
+
+    const notice = state.previewTruncated
+      ? `<p class="meta-text">${escapeHtml(t('truncatedNotice'))}</p>`
+      : '';
+
+    if (!state.previewRaw && MD_EXTS.has(ext)) {
+      body.innerHTML = `${notice}<div class="md-view">${renderMarkdown(state.previewContent)}</div>`;
+    } else if (!state.previewRaw && HTML_EXTS.has(ext)) {
+      body.innerHTML = notice;
+      const iframe = document.createElement('iframe');
+      iframe.className = 'preview-iframe';
+      iframe.setAttribute('sandbox', '');
+      iframe.srcdoc = state.previewContent;
+      body.appendChild(iframe);
+    } else {
+      body.innerHTML = `${notice}<pre class="preview-raw">${escapeHtml(state.previewContent)}</pre>`;
+    }
+  }
+
+  function renderList() {
+    const container = $('file-list');
+    const base = getBaseFiles();
+    const filtered = getFilteredFiles();
+    $('count-badge').textContent = `${filtered.length} / ${base.length}`;
+
+    if (!state.conversationId) {
+      container.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-title">${escapeHtml(t('noConvTitle'))}</div>
+          <div class="empty-desc">${escapeHtml(t('noConvDesc'))}</div>
+        </div>`;
+      return;
+    }
+
+    if (base.length === 0) {
+      container.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-title">${escapeHtml(t('emptyAllTitle'))}</div>
+          <div class="empty-desc">${escapeHtml(t('emptyAllDesc'))}</div>
+        </div>`;
+      return;
+    }
+
+    if (filtered.length === 0) {
+      container.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-title">${escapeHtml(t('emptyFilteredTitle'))}</div>
+          <div class="empty-desc">${escapeHtml(t('emptyFilteredDesc', base.length))}</div>
+          <div class="empty-actions">
+            ${state.typeFilter === 'markdown' ? `<button id="btn-empty-mdhtml" class="text-btn">${escapeHtml(t('switchToMdHtml'))}</button>` : ''}
+            <button id="btn-empty-reset" class="text-btn">${escapeHtml(t('resetFilters'))}</button>
+          </div>
+        </div>`;
+      const mdHtmlBtn = $('btn-empty-mdhtml');
+      if (mdHtmlBtn) {
+        mdHtmlBtn.addEventListener('click', () => {
+          state.typeFilter = 'md_html';
+          render();
+        });
+      }
+      $('btn-empty-reset').addEventListener('click', () => {
+        state.typeFilter = 'all';
+        state.gitFilter = 'all';
+        state.sourceFilter = 'all';
+        state.query = '';
+        $('search-input').value = '';
+        render();
+      });
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const file of filtered) {
+      const row = document.createElement('div');
+      row.className = `file-item${file.exists ? '' : ' missing'}`;
+      row.title = file.path;
+
+      const ext = (file.ext || '').replace(/^\./, '') || 'FILE';
+      const extClass = MD_EXTS.has(file.ext) ? 'md' : HTML_EXTS.has(file.ext) ? 'html' : '';
+      const actionBadge = getActionBadge(file);
+      const gitBadge = getGitBadge(file);
+      const turnText = file.lastTurn > 0 ? t('turnLabel', file.lastTurn) : '';
+      const relTime = formatRelativeTime(file.mtimeMs);
+
+      row.innerHTML = `
+        <div class="file-main">
+          <span class="ext-badge ${extClass}">${escapeHtml(ext.slice(0, 4))}</span>
+          <div class="file-info">
+            <div class="file-name-row">
+              <span class="file-name">${escapeHtml(file.name)}</span>
+            </div>
+            <div class="file-dir">${escapeHtml(file.displayDir)}</div>
+            <div class="file-meta-row">
+              <span class="pill ${actionBadge.cls}">${escapeHtml(actionBadge.label)}</span>
+              <span class="pill ${gitBadge.cls}">${escapeHtml(gitBadge.label)}</span>
+              ${turnText ? `<span class="meta-text">${escapeHtml(turnText)}</span>` : ''}
+              ${relTime ? `<span class="meta-text">${escapeHtml(relTime)}</span>` : ''}
+            </div>
+          </div>
+        </div>
+        <div class="file-actions">
+          <button class="mini-btn" data-act="preview" title="${escapeHtml(t('btnPreview'))}">${escapeHtml(t('btnPreview'))}</button>
+          <button class="mini-btn" data-act="reveal" title="${escapeHtml(t('btnReveal'))}">${escapeHtml(t('btnReveal'))}</button>
+          <button class="mini-btn" data-act="copy" title="${escapeHtml(t('btnCopy'))}">${escapeHtml(t('btnCopy'))}</button>
+        </div>
+      `;
+
+      row.addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-act]');
+        if (btn) {
+          e.stopPropagation();
+          const act = btn.getAttribute('data-act');
+          if (act === 'preview') openInlinePreview(file);
+          else if (act === 'reveal') revealFile(file);
+          else if (act === 'copy') copyPath(file);
+          return;
+        }
+        openNativeTab(file);
+      });
+
+      frag.appendChild(row);
+    }
+
+    container.innerHTML = '';
+    container.appendChild(frag);
+  }
+
+  function render() {
+    applyStaticI18n();
+    renderFilters();
+    renderList();
+  }
+
+  function openSettings() {
+    $('pref-default-type').value = state.prefs.defaultTypePreset;
+    $('pref-custom-ext').value = (state.prefs.customExtensions || []).join(', ');
+    $('pref-default-git').value = state.prefs.defaultGitFilter;
+    $('pref-default-source').value = state.prefs.defaultSourceFilter;
+    $('pref-include-artifacts').checked = Boolean(state.prefs.includeBrainArtifacts);
+    $('pref-show-missing').checked = Boolean(state.prefs.showMissingFiles);
+    $('pref-lang').value = state.prefs.lang || 'auto';
+    $('settings-drawer').classList.remove('hidden');
+  }
+
+  async function saveSettings() {
+    const payload = {
+      defaultTypePreset: $('pref-default-type').value,
+      customExtensions: $('pref-custom-ext').value,
+      defaultGitFilter: $('pref-default-git').value,
+      defaultSourceFilter: $('pref-default-source').value,
+      includeBrainArtifacts: $('pref-include-artifacts').checked,
+      showMissingFiles: $('pref-show-missing').checked,
+      sortBy: state.sortBy,
+      lang: $('pref-lang').value,
+    };
+    try {
+      const res = await apiPost('/api/prefs', payload);
+      state.prefs = res.prefs;
+      state.typeFilter = state.prefs.defaultTypePreset;
+      state.gitFilter = state.prefs.defaultGitFilter;
+      state.sourceFilter = state.prefs.defaultSourceFilter;
+      $('settings-drawer').classList.add('hidden');
+      showToast(t('saved'));
+      await refresh(true);
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function refresh(showSpinner = false) {
+    if (state.loading) return;
+    state.loading = true;
+    const btn = $('btn-refresh');
+    if (showSpinner) btn.classList.add('spinning');
+
+    try {
+      const res = await apiPost('/api/session-files', {
+        conversationId: state.conversationId,
+        workspaceUris: state.workspaceUris,
+      });
+      state.allFiles = Array.isArray(res.files) ? res.files : [];
+      if (res.prefs) {
+        state.prefs = res.prefs;
+        if (!state.initializedFromPrefs) {
+          state.typeFilter = state.prefs.defaultTypePreset || 'markdown';
+          state.gitFilter = state.prefs.defaultGitFilter || 'all';
+          state.sourceFilter = state.prefs.defaultSourceFilter || 'all';
+          state.sortBy = state.prefs.sortBy || 'recent';
+          state.initializedFromPrefs = true;
+        }
+      }
+      render();
+    } catch (err) {
+      console.error('[session-docs] refresh failed:', err);
+    } finally {
+      state.loading = false;
+      btn.classList.remove('spinning');
+    }
+  }
+
+  function bindEvents() {
+    $('btn-refresh').addEventListener('click', () => refresh(true));
+    $('btn-settings').addEventListener('click', openSettings);
+    $('btn-close-settings').addEventListener('click', () => $('settings-drawer').classList.add('hidden'));
+    $('btn-save-settings').addEventListener('click', saveSettings);
+
+    $('btn-close-preview').addEventListener('click', () => {
+      $('preview-drawer').classList.add('hidden');
+      state.previewFile = null;
+    });
+    $('btn-preview-mode').addEventListener('click', () => {
+      state.previewRaw = !state.previewRaw;
+      renderPreviewBody();
+    });
+    $('btn-preview-native').addEventListener('click', () => {
+      if (state.previewFile) openNativeTab(state.previewFile);
+    });
+    $('btn-preview-reveal').addEventListener('click', () => {
+      if (state.previewFile) revealFile(state.previewFile);
+    });
+
+    $('search-input').addEventListener('input', (e) => {
+      state.query = e.target.value.trim();
+      render();
+    });
+
+    $('sort-select').addEventListener('change', (e) => {
+      state.sortBy = e.target.value;
+      render();
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (!$('preview-drawer').classList.contains('hidden')) {
+          $('preview-drawer').classList.add('hidden');
+          state.previewFile = null;
+        } else if (!$('settings-drawer').classList.contains('hidden')) {
+          $('settings-drawer').classList.add('hidden');
+        } else if (document.activeElement === $('search-input') && state.query) {
+          state.query = '';
+          $('search-input').value = '';
+          render();
+        }
+      } else if (e.key === '/' && document.activeElement !== $('search-input') && $('settings-drawer').classList.contains('hidden')) {
+        e.preventDefault();
+        $('search-input').focus();
+      }
+    });
+  }
+
+  async function init() {
+    bindEvents();
+
+    const params = new URLSearchParams(window.location.search);
+    state.conversationId = window.sidecar?.conversationId || params.get('conversationId') || '';
+
+    if (typeof window.sidecar?.onWorkspaceChange === 'function') {
+      window.sidecar.onWorkspaceChange((uris) => {
+        state.workspaceUris = Array.isArray(uris) ? uris : [];
+        refresh(false);
+      });
+    }
+
+    if (typeof window.sidecar?.getWorkspaceUris === 'function') {
+      try {
+        const uris = await Promise.race([
+          window.sidecar.getWorkspaceUris(),
+          new Promise((resolve) => setTimeout(() => resolve([]), 350)),
+        ]);
+        if (Array.isArray(uris) && uris.length > 0) {
+          state.workspaceUris = uris;
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    await refresh(true);
+
+    setInterval(() => {
+      if (!document.hidden && $('settings-drawer').classList.contains('hidden')) {
+        refresh(false);
+      }
+    }, 3000);
+  }
+
+  init();
+})();
