@@ -15,6 +15,7 @@
 - **默认聚焦 Markdown + 模型生成/修改**：打开默认仅显示模型新建或修改的 `.md` / `.mdx` / `.markdown`（纯读取文件默认隐藏，可一键切回「全部涉及」或在设置中调整）；支持一键切换 `HTML`、`MD + HTML`、`自定义扩展名` 或 `全部文件`。
 - **可配置的高级元文件排除**：默认开启一键开关「排除元文件」，自动过滤 `README*`、`CONTRIBUTING*`、`CONTRIBUTOR*`、`CHANGELOG*`、`LICENSE*`、`SECURITY*`、`CODE_OF_CONDUCT*`、`PULL_REQUEST_TEMPLATE*`、`ISSUE_TEMPLATE*` 以及 `SKILL.md`、`AGENTS.md`、`CLAUDE.md`、`GEMINI.md`、`CODEX.md`、`CURSOR.md`、`COPILOT.md`、`.github/*` 等仓库/Agent 规则文件；侧栏实时显示隐藏数量，可在设置中自由增删通配符规则或一键关闭。
 - **Git 提交状态筛选**：一键过滤 **未提交**（含未跟踪 / 已修改 / 已暂存）、**已提交**（已入库且工作区干净）、**非 Git / 会话产物**，并支持中文文件名与多仓库路径。
+- **会话内星标置顶**：每行提供 `☆ / ★` 星标按钮，加星的文档在当前会话永远置顶排在最上方（有收藏时工具栏自动出现 `★ 收藏` 快捷过滤）；若原文件被删除，星标会自动失效并清理。
 - **来源与轮次追踪**：识别并标注模型 `新建`、`修改`、`产物`、`读取`、`提及` 动作与对应对话轮次，无 40 条数量上限。
 - **原生联动 + 轻量预览**：
   - 点击列表行直接调用 `window.sidecar.ui.toggleAuxPane({ tabType: 'fileView', uri })` 在 Antigravity 原生标签页打开。

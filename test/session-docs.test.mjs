@@ -16,6 +16,7 @@ import {
   savePrefs,
 } from '../sidecars/session-docs/lib/prefs.mjs';
 import { clearTranscriptCache, scanSessionFiles } from '../sidecars/session-docs/lib/session-scanner.mjs';
+import { getSessionStars, toggleSessionStar } from '../sidecars/session-docs/lib/stars.mjs';
 import { startStandaloneServer } from '../sidecars/session-docs/main.mjs';
 
 function makeTempDir(prefix) {
@@ -247,6 +248,7 @@ test('http server: enforces token auth, returns session files, and blocks non-se
     token,
     appDataDir,
     prefsPath: join(root, 'prefs.json'),
+    starsPath: join(root, 'stars.json'),
   });
 
   try {
@@ -297,8 +299,95 @@ test('http server: enforces token auth, returns session files, and blocks non-se
       body: JSON.stringify({ conversationId: convId, path: secretExternal }),
     });
     assert.equal(prevDeny.status, 403);
+
+    // Star a session file and verify it persists in /api/session-files
+    const starOn = await fetch(`${base}/api/star`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Sidecar-Token': token,
+      },
+      body: JSON.stringify({ conversationId: convId, path: sessionDoc }),
+    });
+    assert.equal(starOn.status, 200);
+    assert.equal((await starOn.json()).starred, true);
+
+    const afterStar = await (
+      await fetch(`${base}/api/session-files`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Sidecar-Token': token,
+        },
+        body: JSON.stringify({ conversationId: convId }),
+      })
+    ).json();
+    assert.equal(afterStar.files[0].starred, true);
+
+    // Non-session file cannot be starred (403)
+    const starDeny = await fetch(`${base}/api/star`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Sidecar-Token': token,
+      },
+      body: JSON.stringify({ conversationId: convId, path: secretExternal }),
+    });
+    assert.equal(starDeny.status, 403);
+
+    // Deleting the file automatically invalidates its star on next fetch
+    rmSync(sessionDoc);
+    const afterDelete = await (
+      await fetch(`${base}/api/session-files`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Sidecar-Token': token,
+        },
+        body: JSON.stringify({ conversationId: convId }),
+      })
+    ).json();
+    assert.equal(afterDelete.files[0].exists, false);
+    assert.equal(afterDelete.files[0].starred, false);
+
+    // Trying to star a deleted file returns 404
+    const starDeleted = await fetch(`${base}/api/star`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Sidecar-Token': token,
+      },
+      body: JSON.stringify({ conversationId: convId, path: sessionDoc }),
+    });
+    assert.equal(starDeleted.status, 404);
   } finally {
     await srv.close();
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('stars: scoped per conversation and auto-prunes deleted files', () => {
+  const dir = makeTempDir('sd-stars-');
+  try {
+    const starsPath = join(dir, 'stars.json');
+    const docA = join(dir, 'a.md');
+    const docB = join(dir, 'b.md');
+    writeFileSync(docA, '# A\n', 'utf-8');
+    writeFileSync(docB, '# B\n', 'utf-8');
+
+    assert.equal(toggleSessionStar('conv-1', docA, starsPath).starred, true);
+    assert.equal(toggleSessionStar('conv-1', docB, starsPath).starred, true);
+    assert.deepEqual(getSessionStars('conv-1', starsPath), [docA, docB]);
+    assert.deepEqual(getSessionStars('conv-2', starsPath), []);
+
+    // Delete docA on disk -> automatically pruned when queried
+    rmSync(docA);
+    assert.deepEqual(getSessionStars('conv-1', starsPath), [docB]);
+
+    // Toggle docB off
+    assert.equal(toggleSessionStar('conv-1', docB, starsPath).starred, false);
+    assert.deepEqual(getSessionStars('conv-1', starsPath), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

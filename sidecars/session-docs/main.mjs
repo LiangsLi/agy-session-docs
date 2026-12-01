@@ -9,6 +9,7 @@ import { promisify } from 'node:util';
 import { annotateGitStatus } from './lib/git-status.mjs';
 import { DEFAULT_EXCLUDE_PATTERNS, loadPrefs, savePrefs } from './lib/prefs.mjs';
 import { scanSessionFiles } from './lib/session-scanner.mjs';
+import { getSessionStars, toggleSessionStar } from './lib/stars.mjs';
 
 const execFileAsync = promisify(execFile);
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -72,7 +73,7 @@ async function revealInFileManager(absPath) {
   }
 }
 
-export function createHandlers({ appDataDir = null, prefsPath = undefined } = {}) {
+export function createHandlers({ appDataDir = null, prefsPath = undefined, starsPath = undefined } = {}) {
   const allowedFilesByConv = new Map(); // convId -> Set<absPath>
 
   const resolveConvId = (data, fallbackConvId = '') => {
@@ -103,9 +104,14 @@ export function createHandlers({ appDataDir = null, prefsPath = undefined } = {}
     });
 
     const annotated = await annotateGitStatus(scan.files);
+    const starSet = new Set(getSessionStars(conversationId, starsPath));
+    const filesWithStars = annotated.map((f) => ({
+      ...f,
+      starred: Boolean(f.exists && starSet.has(f.path)),
+    }));
 
     const allowed = new Set();
-    for (const f of annotated) {
+    for (const f of filesWithStars) {
       allowed.add(f.path);
     }
     if (conversationId) {
@@ -117,7 +123,7 @@ export function createHandlers({ appDataDir = null, prefsPath = undefined } = {}
       conversationId,
       brainDir: scan.brainDir,
       workspaceRoots: scan.workspaceRoots,
-      files: annotated,
+      files: filesWithStars,
       prefs,
       defaultExcludePatterns: [...DEFAULT_EXCLUDE_PATTERNS],
       scannedAt: Date.now(),
@@ -173,8 +179,23 @@ export function createHandlers({ appDataDir = null, prefsPath = undefined } = {}
     return { ok: true, path: targetPath };
   };
 
+  const toggleStar = async (data, fallbackConvId = '') => {
+    const conversationId = resolveConvId(data, fallbackConvId);
+    const targetPath = String(data?.path || '');
+    if (!isAuthorizedSessionFile(conversationId, targetPath)) {
+      return { status: 403, error: 'File is not part of the active session' };
+    }
+    if (!existsSync(targetPath)) {
+      // Ensure any stale star entry is cleaned up if the file was deleted.
+      getSessionStars(conversationId, starsPath);
+      return { status: 404, error: 'File does not exist on disk' };
+    }
+    const { starred, stars } = toggleSessionStar(conversationId, targetPath, starsPath);
+    return { ok: true, path: targetPath, starred, stars };
+  };
+
   return {
-    getHealth: () => ({ ok: true, version: '0.2.0' }),
+    getHealth: () => ({ ok: true, version: '0.3.0' }),
     getPrefs: () => ({ ok: true, prefs: loadPrefs(prefsPath), defaultExcludePatterns: [...DEFAULT_EXCLUDE_PATTERNS] }),
     updatePrefs: (data) => ({
       ok: true,
@@ -184,6 +205,7 @@ export function createHandlers({ appDataDir = null, prefsPath = undefined } = {}
     getSessionFiles,
     previewFile,
     revealFile,
+    toggleStar,
   };
 }
 
@@ -192,8 +214,9 @@ export async function startStandaloneServer({
   token = '',
   appDataDir = null,
   prefsPath = undefined,
+  starsPath = undefined,
 } = {}) {
-  const handlers = createHandlers({ appDataDir, prefsPath });
+  const handlers = createHandlers({ appDataDir, prefsPath, starsPath });
   const preloadJs = loadFallbackPreloadJs();
 
   const sendJson = (res, payload, status = 200) => {
@@ -269,6 +292,10 @@ export async function startStandaloneServer({
           const result = await handlers.revealFile(data);
           return sendJson(res, result, result.status || 200);
         }
+        if (url.pathname === '/api/star' && req.method === 'POST') {
+          const result = await handlers.toggleStar(data);
+          return sendJson(res, result, result.status || 200);
+        }
 
         res.writeHead(404);
         res.end('Not found');
@@ -334,6 +361,14 @@ async function startWithSidecarSdk() {
     '/api/reveal',
     async (data) => {
       const result = await handlers.revealFile(data, app.config.conversationId);
+      return jsonRes(result, result.status || 200);
+    },
+    'POST'
+  );
+  app.api(
+    '/api/star',
+    async (data) => {
+      const result = await handlers.toggleStar(data, app.config.conversationId);
       return jsonRes(result, result.status || 200);
     },
     'POST'

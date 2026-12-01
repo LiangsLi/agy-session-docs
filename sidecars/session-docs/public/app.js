@@ -49,6 +49,11 @@
       srcAll: '全部涉及',
       excludeMetaChip: '排除元文件',
       excludeMetaTooltip: '排除 README / CONTRIBUTING / CHANGELOG / SKILL.md / AGENTS.md 等常见仓库与 Agent 规则文件（可在设置中自定义）',
+      starOnlyChip: '★ 收藏',
+      starAdd: '收藏置顶（当前会话）',
+      starRemove: '取消收藏',
+      starAdded: '已收藏置顶',
+      starRemoved: '已取消收藏',
       sortRecent: '最近涉及',
       sortTurn: '按轮次',
       sortName: '按文件名',
@@ -125,6 +130,11 @@
       srcAll: 'All Touched',
       excludeMetaChip: 'Hide Meta',
       excludeMetaTooltip: 'Exclude repo boilerplate & agent rule files like README*, CONTRIBUTING*, CHANGELOG*, SKILL.md, AGENTS.md (configurable in Settings)',
+      starOnlyChip: '★ Starred',
+      starAdd: 'Star & pin to top (this session)',
+      starRemove: 'Unstar',
+      starAdded: 'Pinned to top',
+      starRemoved: 'Unstarred',
       sortRecent: 'Most Recent',
       sortTurn: 'By Turn',
       sortName: 'By Name',
@@ -207,6 +217,7 @@
     gitFilter: 'all',
     sourceFilter: 'generated',
     excludeMeta: true,
+    starredOnly: false,
     sortBy: 'recent',
     query: '',
     initializedFromPrefs: false,
@@ -339,15 +350,19 @@
 
   function getFilteredFiles() {
     const preMeta = getActiveFilesWithoutMetaFilter();
-    const list = state.excludeMeta ? preMeta.filter((f) => !isExcludedByMeta(f)) : preMeta;
+    let list = state.excludeMeta ? preMeta.filter((f) => !isExcludedByMeta(f)) : preMeta;
+    if (state.starredOnly) {
+      list = list.filter((f) => f.starred);
+    }
 
     const sorted = [...list];
+    const starOrder = (a, b) => (b.starred ? 1 : 0) - (a.starred ? 1 : 0);
     if (state.sortBy === 'name') {
-      sorted.sort((a, b) => a.name.localeCompare(b.name));
+      sorted.sort((a, b) => starOrder(a, b) || a.name.localeCompare(b.name));
     } else if (state.sortBy === 'turn') {
-      sorted.sort((a, b) => (b.lastTurn - a.lastTurn) || (b.lastSeq - a.lastSeq));
+      sorted.sort((a, b) => starOrder(a, b) || (b.lastTurn - a.lastTurn) || (b.lastSeq - a.lastSeq));
     } else {
-      sorted.sort((a, b) => (b.mtimeMs - a.mtimeMs) || (b.lastSeq - a.lastSeq));
+      sorted.sort((a, b) => starOrder(a, b) || (b.mtimeMs - a.mtimeMs) || (b.lastSeq - a.lastSeq));
     }
     return sorted;
   }
@@ -626,6 +641,22 @@
     });
     srcContainer.appendChild(metaBtn);
 
+    const totalStarred = getBaseFiles().filter((f) => f.starred).length;
+    if (totalStarred === 0 && state.starredOnly) {
+      state.starredOnly = false;
+    }
+    if (totalStarred > 0) {
+      const starBtn = document.createElement('button');
+      starBtn.type = 'button';
+      starBtn.className = `chip compact star-toggle${state.starredOnly ? ' active' : ''}`;
+      starBtn.innerHTML = `<span>${escapeHtml(t('starOnlyChip'))}</span><span class="chip-count">${totalStarred}</span>`;
+      starBtn.addEventListener('click', () => {
+        state.starredOnly = !state.starredOnly;
+        render();
+      });
+      srcContainer.appendChild(starBtn);
+    }
+
     $('sort-select').value = state.sortBy;
   }
 
@@ -652,6 +683,26 @@
       document.execCommand('copy');
       ta.remove();
       showToast(t('copied'));
+    }
+  }
+
+  async function toggleStar(file) {
+    if (!file || !file.exists) return;
+    const prev = Boolean(file.starred);
+    file.starred = !prev;
+    render();
+    try {
+      const res = await apiPost('/api/star', {
+        conversationId: state.conversationId,
+        path: file.path,
+      });
+      file.starred = Boolean(res.starred);
+      render();
+      showToast(file.starred ? t('starAdded') : t('starRemoved'));
+    } catch (err) {
+      file.starred = prev;
+      render();
+      showToast(err.message);
     }
   }
 
@@ -789,6 +840,7 @@
         state.gitFilter = 'all';
         state.sourceFilter = 'all';
         state.excludeMeta = false;
+        state.starredOnly = false;
         state.query = '';
         $('search-input').value = '';
         render();
@@ -799,7 +851,7 @@
     const frag = document.createDocumentFragment();
     for (const file of filtered) {
       const row = document.createElement('div');
-      row.className = `file-item${file.exists ? '' : ' missing'}`;
+      row.className = `file-item${file.exists ? '' : ' missing'}${file.starred ? ' starred' : ''}`;
       row.title = file.path;
 
       const ext = (file.ext || '').replace(/^\./, '') || 'FILE';
@@ -808,9 +860,11 @@
       const gitBadge = getGitBadge(file);
       const turnText = file.lastTurn > 0 ? t('turnLabel', file.lastTurn) : '';
       const relTime = formatRelativeTime(file.mtimeMs);
+      const starTitle = file.starred ? t('starRemove') : t('starAdd');
 
       row.innerHTML = `
         <div class="file-main">
+          <button type="button" class="star-btn${file.starred ? ' starred' : ''}" data-act="star" title="${escapeHtml(starTitle)}" aria-label="${escapeHtml(starTitle)}" ${file.exists ? '' : 'disabled'}>${file.starred ? '★' : '☆'}</button>
           <span class="ext-badge ${extClass}">${escapeHtml(ext.slice(0, 4))}</span>
           <div class="file-info">
             <div class="file-name-row">
@@ -837,7 +891,8 @@
         if (btn) {
           e.stopPropagation();
           const act = btn.getAttribute('data-act');
-          if (act === 'preview') openInlinePreview(file);
+          if (act === 'star') toggleStar(file);
+          else if (act === 'preview') openInlinePreview(file);
           else if (act === 'reveal') revealFile(file);
           else if (act === 'copy') copyPath(file);
           return;

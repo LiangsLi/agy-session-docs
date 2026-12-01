@@ -1,7 +1,7 @@
 {
   "name": "agy-session-docs",
   "displayName": "Session Docs",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Lightweight Antigravity side-pane filter for Markdown, HTML, and configurable document files touched or generated in the current session, with Git committed/uncommitted status filtering.",
   "logo": "assets/logo.svg",
   "author": {
