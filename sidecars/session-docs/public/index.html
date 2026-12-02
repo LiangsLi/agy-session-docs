@@ -109,6 +109,33 @@
           <textarea id="pref-exclude-patterns" rows="5" spellcheck="false" placeholder="README*, CONTRIBUTING*, SKILL.md, AGENTS.md"></textarea>
         </div>
 
+        <div class="field-group">
+          <div class="field-label-row">
+            <span class="field-label" data-i18n="feishuSectionLabel">转飞书文档（拉起新 Agy 会话）</span>
+            <button id="btn-reset-feishu" type="button" class="link-btn" data-i18n="resetExclude">恢复默认</button>
+          </div>
+          <label class="field">
+            <span class="field-label" data-i18n="feishuLabelField">按钮名称</span>
+            <input id="pref-feishu-label" type="text" maxlength="24" placeholder="转飞书" />
+          </label>
+          <label class="field">
+            <span class="field-label" data-i18n="feishuPromptField">提示词模板（支持 {path} / {name} / {dir}）</span>
+            <textarea id="pref-feishu-prompt" rows="4" spellcheck="false"></textarea>
+          </label>
+          <label class="field">
+            <span class="field-label" data-i18n="feishuModelField">新会话模型</span>
+            <select id="pref-feishu-model">
+              <option value="flash">Flash（快速均衡）</option>
+              <option value="pro">Pro（深度推理）</option>
+              <option value="flash_lite">Flash Lite（极速轻量）</option>
+            </select>
+          </label>
+          <label class="checkbox-field">
+            <input id="pref-feishu-auto-open" type="checkbox" />
+            <span data-i18n="feishuAutoOpenField">创建新会话后自动跳转过去</span>
+          </label>
+        </div>
+
         <label class="checkbox-field">
           <input id="pref-include-artifacts" type="checkbox" />
           <span data-i18n="includeArtifactsLabel">包含当前会话 Artifacts（brain 目录）</span>
@@ -144,7 +171,9 @@
           <button id="btn-preview-conv" class="text-btn hidden">原会话</button>
           <button id="btn-preview-mode" class="text-btn">源码</button>
           <button id="btn-preview-native" class="text-btn">原生打开</button>
+          <button id="btn-preview-open" class="text-btn">打开</button>
           <button id="btn-preview-reveal" class="text-btn">访达</button>
+          <button id="btn-preview-feishu" class="text-btn accent-text-btn">转飞书</button>
           <button id="btn-close-preview" class="icon-btn" aria-label="Close">×</button>
         </div>
       </div>

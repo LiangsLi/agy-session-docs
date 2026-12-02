@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 export const DEFAULT_EXCLUDE_PATTERNS = Object.freeze([
   // Repository metadata & governance docs
@@ -32,6 +32,9 @@ export const DEFAULT_EXCLUDE_PATTERNS = Object.freeze([
   '.github/*',
 ]);
 
+export const DEFAULT_FEISHU_PROMPT =
+  '请读取本地文档 {path}，将其完整内容转换为格式规范、排版清晰的飞书云文档（Docx）。请保留原有的标题层级、列表、表格、代码块、加粗与引用等格式，不要遗漏正文内容；创建完成后直接返回飞书文档链接。';
+
 export const DEFAULT_PREFS = Object.freeze({
   defaultTypePreset: 'markdown',
   customExtensions: ['.md', '.mdx', '.markdown', '.html', '.htm'],
@@ -43,6 +46,10 @@ export const DEFAULT_PREFS = Object.freeze({
   showMissingFiles: false,
   sortBy: 'recent',
   lang: 'auto',
+  feishuActionLabel: '转飞书',
+  feishuPromptTemplate: DEFAULT_FEISHU_PROMPT,
+  feishuModel: 'flash',
+  feishuAutoOpenChat: true,
 });
 
 const VALID_TYPE_PRESETS = new Set(['markdown', 'html', 'md_html', 'custom', 'all']);
@@ -132,8 +139,50 @@ export function matchesExcludePattern(file, patterns) {
   return false;
 }
 
+/**
+ * Renders a user-configurable prompt template with `{path}`, `{name}`, `{dir}` placeholders.
+ * If the template omits `{path}`, appends the target file path so the agent always has it.
+ */
+export function renderPromptTemplate(template, filePath) {
+  const absPath = String(filePath || '').trim();
+  const fileName = basename(absPath);
+  const fileDir = dirname(absPath);
+  const baseTpl =
+    typeof template === 'string' && template.trim()
+      ? template.trim()
+      : DEFAULT_FEISHU_PROMPT;
+
+  const hasPathPlaceholder = /\{path\}/i.test(baseTpl);
+  const rendered = baseTpl
+    .replace(/\{path\}/gi, absPath)
+    .replace(/\{name\}/gi, fileName)
+    .replace(/\{dir\}/gi, fileDir);
+
+  if (!hasPathPlaceholder && absPath) {
+    return `${rendered}\n\n目标文档路径：${absPath}`;
+  }
+  return rendered;
+}
+
+function sanitizeModel(raw) {
+  if (typeof raw !== 'string') return DEFAULT_PREFS.feishuModel;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 80) return DEFAULT_PREFS.feishuModel;
+  if (!/^[a-zA-Z0-9._:/-]+$/.test(trimmed)) return DEFAULT_PREFS.feishuModel;
+  return trimmed;
+}
+
 export function sanitizePrefs(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};
+  const label =
+    typeof src.feishuActionLabel === 'string' && src.feishuActionLabel.trim()
+      ? src.feishuActionLabel.trim().slice(0, 24)
+      : DEFAULT_PREFS.feishuActionLabel;
+  const promptTpl =
+    typeof src.feishuPromptTemplate === 'string' && src.feishuPromptTemplate.trim()
+      ? src.feishuPromptTemplate.trim().slice(0, 4000)
+      : DEFAULT_PREFS.feishuPromptTemplate;
+
   return {
     defaultTypePreset: VALID_TYPE_PRESETS.has(src.defaultTypePreset)
       ? src.defaultTypePreset
@@ -160,6 +209,13 @@ export function sanitizePrefs(raw) {
         : DEFAULT_PREFS.showMissingFiles,
     sortBy: VALID_SORT_BY.has(src.sortBy) ? src.sortBy : DEFAULT_PREFS.sortBy,
     lang: VALID_LANGS.has(src.lang) ? src.lang : DEFAULT_PREFS.lang,
+    feishuActionLabel: label,
+    feishuPromptTemplate: promptTpl,
+    feishuModel: sanitizeModel(src.feishuModel),
+    feishuAutoOpenChat:
+      typeof src.feishuAutoOpenChat === 'boolean'
+        ? src.feishuAutoOpenChat
+        : DEFAULT_PREFS.feishuAutoOpenChat,
   };
 }
 

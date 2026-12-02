@@ -31,6 +31,9 @@
     '.github/*',
   ];
 
+  const FALLBACK_FEISHU_PROMPT =
+    '请读取本地文档 {path}，将其完整内容转换为格式规范、排版清晰的飞书云文档（Docx）。请保留原有的标题层级、列表、表格、代码块、加粗与引用等格式，不要遗漏正文内容；创建完成后直接返回飞书文档链接。';
+
   const I18N = {
     zh: {
       title: 'Session Docs',
@@ -83,13 +86,17 @@
       gitTagArtifact: '会话产物',
       gitTagNonGit: '非Git',
       turnLabel: (n) => `第 ${n} 轮`,
+      btnOpen: '打开',
+      btnOpenTitle: '使用系统默认应用打开',
       btnPreview: '预览',
       btnReveal: '访达',
       btnCopy: '路径',
       btnNative: '原生打开',
+      btnFeishuTitle: '拉起新 Agy 会话并执行配置的转飞书提示词',
+      btnFeishuBusy: '启动中...',
       modeRaw: '源码',
       modeRender: '预览',
-      settingsTitle: '筛选设置',
+      settingsTitle: '筛选与快捷操作设置',
       defaultTypeLabel: '默认文件类型',
       customExtLabel: '自定义扩展名（逗号或空格分隔）',
       defaultGitLabel: '默认 Git 状态筛选',
@@ -97,6 +104,11 @@
       excludeMetaLabel: '默认排除常见非文档类元文件（README / SKILL 等）',
       excludePatternsLabel: '排除规则（支持 * 通配符，逗号或换行分隔）',
       resetExclude: '恢复默认',
+      feishuSectionLabel: '转飞书文档（拉起新 Agy 会话）',
+      feishuLabelField: '按钮名称',
+      feishuPromptField: '提示词模板（支持 {path} / {name} / {dir}）',
+      feishuModelField: '新会话模型',
+      feishuAutoOpenField: '创建新会话后自动跳转过去',
       includeArtifactsLabel: '包含当前会话 Artifacts（brain 目录）',
       showMissingLabel: '显示已删除的文件记录',
       langLabel: '界面语言',
@@ -104,6 +116,8 @@
       saved: '设置已保存',
       copied: '已复制路径',
       revealed: '已在文件管理器中定位',
+      openedDefault: (name) => `已用系统默认应用打开 ${name}`,
+      feishuStarted: (name) => `已拉起新会话处理 ${name}`,
       openedNative: (name) => `已在原生标签页打开 ${name}`,
       nativeUnavailable: '当前环境不支持原生标签页，已打开内联预览',
       noConvTitle: '未检测到当前会话',
@@ -173,13 +187,17 @@
       gitTagArtifact: 'Artifact',
       gitTagNonGit: 'Non-Git',
       turnLabel: (n) => `Turn ${n}`,
+      btnOpen: 'Open',
+      btnOpenTitle: 'Open with system default app',
       btnPreview: 'Preview',
       btnReveal: 'Reveal',
       btnCopy: 'Copy',
       btnNative: 'Open Tab',
+      btnFeishuTitle: 'Start a new Agy conversation with your configured Feishu prompt',
+      btnFeishuBusy: 'Starting...',
       modeRaw: 'Source',
       modeRender: 'Render',
-      settingsTitle: 'Filter Settings',
+      settingsTitle: 'Filter & Action Settings',
       defaultTypeLabel: 'Default File Type',
       customExtLabel: 'Custom Extensions (comma or space separated)',
       defaultGitLabel: 'Default Git Status',
@@ -187,6 +205,11 @@
       excludeMetaLabel: 'Exclude common meta/boilerplate files by default (README, SKILL, etc.)',
       excludePatternsLabel: 'Exclude patterns (* wildcard supported, comma or newline separated)',
       resetExclude: 'Reset Defaults',
+      feishuSectionLabel: 'Convert to Feishu Doc (New Agy Conversation)',
+      feishuLabelField: 'Button Label',
+      feishuPromptField: 'Prompt Template ({path}, {name}, {dir} supported)',
+      feishuModelField: 'Model for New Conversation',
+      feishuAutoOpenField: 'Automatically switch to the new conversation',
       includeArtifactsLabel: 'Include Session Artifacts (brain folder)',
       showMissingLabel: 'Show deleted file entries',
       langLabel: 'Language',
@@ -194,6 +217,8 @@
       saved: 'Settings saved',
       copied: 'Path copied',
       revealed: 'Revealed in file manager',
+      openedDefault: (name) => `Opened ${name} with system default app`,
+      feishuStarted: (name) => `Started new conversation for ${name}`,
       openedNative: (name) => `Opened ${name} in native tab`,
       nativeUnavailable: 'Native tab unavailable, opened inline preview',
       noConvTitle: 'No active conversation detected',
@@ -220,6 +245,7 @@
     workspaceUris: [],
     allFiles: [],
     defaultExcludePatterns: [...FALLBACK_EXCLUDE_PATTERNS],
+    defaultFeishuPrompt: FALLBACK_FEISHU_PROMPT,
     prefs: {
       defaultTypePreset: 'markdown',
       customExtensions: ['.md', '.mdx', '.markdown', '.html', '.htm'],
@@ -231,7 +257,12 @@
       showMissingFiles: false,
       sortBy: 'recent',
       lang: 'auto',
+      feishuActionLabel: '转飞书',
+      feishuPromptTemplate: FALLBACK_FEISHU_PROMPT,
+      feishuModel: 'flash',
+      feishuAutoOpenChat: true,
     },
+    convertingPaths: new Set(),
     typeFilter: 'markdown',
     gitFilter: 'all',
     sourceFilter: 'generated',
@@ -578,9 +609,12 @@
     sortSel.options[1].hidden = state.mode === 'starred';
     sortSel.options[2].textContent = t('sortName');
     $('btn-preview-native').textContent = t('btnNative');
+    $('btn-preview-open').textContent = t('btnOpen');
+    $('btn-preview-open').title = t('btnOpenTitle');
     $('btn-preview-reveal').textContent = t('btnReveal');
     $('btn-preview-conv').textContent = t('previewConvBtn');
-    $('btn-settings').classList.toggle('hidden', state.mode === 'starred');
+    $('btn-preview-feishu').textContent = state.prefs.feishuActionLabel || '转飞书';
+    $('btn-preview-feishu').title = t('btnFeishuTitle');
     document.querySelectorAll('[data-i18n]').forEach((el) => {
       const k = el.getAttribute('data-i18n');
       if (k === 'title') return;
@@ -803,13 +837,61 @@
     }
   }
 
+  async function openWithDefaultApp(file) {
+    if (!file?.path) return;
+    try {
+      await apiPost('/api/open-default', {
+        conversationId: file.conversationId || state.conversationId,
+        path: file.path,
+      });
+      showToast(t('openedDefault', file.name));
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function convertToFeishu(file) {
+    if (!file?.path || !file.exists) return;
+    if (state.convertingPaths.has(file.path)) return;
+    state.convertingPaths.add(file.path);
+    renderList();
+    updatePreviewFeishuBtn();
+
+    try {
+      const res = await apiPost('/api/convert-feishu', {
+        conversationId: file.conversationId || state.conversationId,
+        path: file.path,
+      });
+      showToast(t('feishuStarted', file.name));
+      if (res?.conversationId && state.prefs.feishuAutoOpenChat !== false) {
+        openConversation(res.conversationId);
+      }
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      state.convertingPaths.delete(file.path);
+      renderList();
+      updatePreviewFeishuBtn();
+    }
+  }
+
+  function updatePreviewFeishuBtn() {
+    const btn = $('btn-preview-feishu');
+    if (!btn) return;
+    const busy = Boolean(state.previewFile && state.convertingPaths.has(state.previewFile.path));
+    btn.disabled = busy;
+    btn.textContent = busy ? t('btnFeishuBusy') : (state.prefs.feishuActionLabel || '转飞书');
+  }
+
   function renderEmptyPreviewPane() {
     $('preview-filename').textContent = t('starredTitle');
     $('preview-meta').textContent = '';
     $('btn-preview-mode').style.display = 'none';
     $('btn-preview-native').classList.add('hidden');
+    $('btn-preview-open').classList.add('hidden');
     $('btn-preview-reveal').classList.add('hidden');
     $('btn-preview-conv').classList.add('hidden');
+    $('btn-preview-feishu').classList.add('hidden');
     $('preview-body').innerHTML = `<div class="empty-state"><div class="empty-desc">${escapeHtml(t('starredPreviewPlaceholder'))}</div></div>`;
   }
 
@@ -819,8 +901,11 @@
     $('preview-filename').textContent = file.name;
     $('preview-meta').textContent = file.displayDir;
     $('btn-preview-native').classList.remove('hidden');
+    $('btn-preview-open').classList.remove('hidden');
     $('btn-preview-reveal').classList.remove('hidden');
+    $('btn-preview-feishu').classList.remove('hidden');
     $('btn-preview-conv').classList.toggle('hidden', !(state.mode === 'starred' && file.conversationId));
+    updatePreviewFeishuBtn();
     $('preview-body').innerHTML = '<div class="empty-state">Loading...</div>';
     $('preview-drawer').classList.remove('hidden');
     if (state.mode === 'starred') renderList();
@@ -905,6 +990,9 @@
       `;
     }
 
+    const feishuBusy = state.convertingPaths.has(file.path);
+    const feishuLabel = feishuBusy ? t('btnFeishuBusy') : (state.prefs.feishuActionLabel || '转飞书');
+
     row.innerHTML = `
       <div class="file-main">
         <button type="button" class="star-btn${file.starred ? ' starred' : ''}" data-act="star" title="${escapeHtml(starTitle)}" aria-label="${escapeHtml(starTitle)}" ${file.exists ? '' : 'disabled'}>${file.starred ? '★' : '☆'}</button>
@@ -918,9 +1006,11 @@
         </div>
       </div>
       <div class="file-actions">
-        ${isStarredMode ? '' : `<button class="mini-btn" data-act="preview" title="${escapeHtml(t('btnPreview'))}">${escapeHtml(t('btnPreview'))}</button>`}
-        <button class="mini-btn" data-act="reveal" title="${escapeHtml(t('btnReveal'))}">${escapeHtml(t('btnReveal'))}</button>
-        <button class="mini-btn" data-act="copy" title="${escapeHtml(t('btnCopy'))}">${escapeHtml(t('btnCopy'))}</button>
+        <button type="button" class="mini-btn" data-act="open" title="${escapeHtml(t('btnOpenTitle'))}" ${file.exists ? '' : 'disabled'}>${escapeHtml(t('btnOpen'))}</button>
+        ${isStarredMode ? '' : `<button type="button" class="mini-btn" data-act="preview" title="${escapeHtml(t('btnPreview'))}" ${file.exists ? '' : 'disabled'}>${escapeHtml(t('btnPreview'))}</button>`}
+        <button type="button" class="mini-btn" data-act="reveal" title="${escapeHtml(t('btnReveal'))}" ${file.exists ? '' : 'disabled'}>${escapeHtml(t('btnReveal'))}</button>
+        <button type="button" class="mini-btn" data-act="copy" title="${escapeHtml(t('btnCopy'))}">${escapeHtml(t('btnCopy'))}</button>
+        <button type="button" class="mini-btn accent-btn" data-act="feishu" title="${escapeHtml(t('btnFeishuTitle'))}" ${file.exists && !feishuBusy ? '' : 'disabled'}>${escapeHtml(feishuLabel)}</button>
       </div>
     `;
 
@@ -930,9 +1020,11 @@
         e.stopPropagation();
         const act = btn.getAttribute('data-act');
         if (act === 'star') toggleStar(file);
+        else if (act === 'open') openWithDefaultApp(file);
         else if (act === 'preview') openInlinePreview(file);
         else if (act === 'reveal') revealFile(file);
         else if (act === 'copy') copyPath(file);
+        else if (act === 'feishu') convertToFeishu(file);
         return;
       }
       if (isStarredMode) {
@@ -1084,6 +1176,10 @@
     $('pref-default-source').value = state.prefs.defaultSourceFilter;
     $('pref-exclude-meta').checked = Boolean(state.prefs.excludeMetaFiles);
     $('pref-exclude-patterns').value = (state.prefs.excludePatterns || []).join('\n');
+    $('pref-feishu-label').value = state.prefs.feishuActionLabel || '转飞书';
+    $('pref-feishu-prompt').value = state.prefs.feishuPromptTemplate || state.defaultFeishuPrompt;
+    $('pref-feishu-model').value = state.prefs.feishuModel || 'flash';
+    $('pref-feishu-auto-open').checked = state.prefs.feishuAutoOpenChat !== false;
     $('pref-include-artifacts').checked = Boolean(state.prefs.includeBrainArtifacts);
     $('pref-show-missing').checked = Boolean(state.prefs.showMissingFiles);
     $('pref-lang').value = state.prefs.lang || 'auto';
@@ -1098,6 +1194,10 @@
       defaultSourceFilter: $('pref-default-source').value,
       excludeMetaFiles: $('pref-exclude-meta').checked,
       excludePatterns: $('pref-exclude-patterns').value,
+      feishuActionLabel: $('pref-feishu-label').value,
+      feishuPromptTemplate: $('pref-feishu-prompt').value,
+      feishuModel: $('pref-feishu-model').value,
+      feishuAutoOpenChat: $('pref-feishu-auto-open').checked,
       includeBrainArtifacts: $('pref-include-artifacts').checked,
       showMissingFiles: $('pref-show-missing').checked,
       sortBy: state.sortBy,
@@ -1106,10 +1206,12 @@
     try {
       const res = await apiPost('/api/prefs', payload);
       state.prefs = res.prefs;
-      state.typeFilter = state.prefs.defaultTypePreset;
-      state.gitFilter = state.prefs.defaultGitFilter;
-      state.sourceFilter = state.prefs.defaultSourceFilter;
-      state.excludeMeta = Boolean(state.prefs.excludeMetaFiles);
+      if (state.mode !== 'starred') {
+        state.typeFilter = state.prefs.defaultTypePreset;
+        state.gitFilter = state.prefs.defaultGitFilter;
+        state.sourceFilter = state.prefs.defaultSourceFilter;
+        state.excludeMeta = Boolean(state.prefs.excludeMetaFiles);
+      }
       $('settings-drawer').classList.add('hidden');
       showToast(t('saved'));
       await refresh(true);
@@ -1134,6 +1236,9 @@
       state.allFiles = Array.isArray(res.files) ? res.files : [];
       if (Array.isArray(res.defaultExcludePatterns)) {
         state.defaultExcludePatterns = res.defaultExcludePatterns;
+      }
+      if (typeof res.defaultFeishuPrompt === 'string' && res.defaultFeishuPrompt) {
+        state.defaultFeishuPrompt = res.defaultFeishuPrompt;
       }
       if (res.prefs) {
         state.prefs = res.prefs;
@@ -1170,6 +1275,12 @@
     $('btn-reset-exclude').addEventListener('click', () => {
       $('pref-exclude-patterns').value = state.defaultExcludePatterns.join('\n');
     });
+    $('btn-reset-feishu').addEventListener('click', () => {
+      $('pref-feishu-label').value = '转飞书';
+      $('pref-feishu-prompt').value = state.defaultFeishuPrompt;
+      $('pref-feishu-model').value = 'flash';
+      $('pref-feishu-auto-open').checked = true;
+    });
 
     $('btn-close-preview').addEventListener('click', () => {
       $('preview-drawer').classList.add('hidden');
@@ -1182,8 +1293,14 @@
     $('btn-preview-native').addEventListener('click', () => {
       if (state.previewFile) openNativeTab(state.previewFile);
     });
+    $('btn-preview-open').addEventListener('click', () => {
+      if (state.previewFile) openWithDefaultApp(state.previewFile);
+    });
     $('btn-preview-reveal').addEventListener('click', () => {
       if (state.previewFile) revealFile(state.previewFile);
+    });
+    $('btn-preview-feishu').addEventListener('click', () => {
+      if (state.previewFile) convertToFeishu(state.previewFile);
     });
     $('btn-preview-conv').addEventListener('click', () => {
       if (state.previewFile?.conversationId) openConversation(state.previewFile.conversationId);

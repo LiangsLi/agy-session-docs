@@ -7,7 +7,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 import { annotateGitStatus } from './lib/git-status.mjs';
-import { DEFAULT_EXCLUDE_PATTERNS, loadPrefs, savePrefs } from './lib/prefs.mjs';
+import {
+  DEFAULT_EXCLUDE_PATTERNS,
+  DEFAULT_FEISHU_PROMPT,
+  loadPrefs,
+  renderPromptTemplate,
+  savePrefs,
+} from './lib/prefs.mjs';
 import { findBrainConvDir, resolveAppDataDirs, scanSessionFiles } from './lib/session-scanner.mjs';
 import { getAllStarredEntries, getSessionStars, toggleSessionStar } from './lib/stars.mjs';
 
@@ -15,6 +21,27 @@ const execFileAsync = promisify(execFile);
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = join(__dirname, 'public');
 const MAX_PREVIEW_BYTES = 1024 * 1024; // 1 MB
+
+const BLOCKED_OPEN_EXTS = new Set([
+  '.app',
+  '.command',
+  '.tool',
+  '.pkg',
+  '.dmg',
+  '.exe',
+  '.bat',
+  '.cmd',
+  '.com',
+  '.msi',
+  '.scr',
+  '.vbs',
+  '.ps1',
+  '.sh',
+  '.zsh',
+  '.bash',
+  '.run',
+  '.appimage',
+]);
 
 const MIME_MAP = {
   '.html': 'text/html; charset=utf-8',
@@ -74,6 +101,74 @@ async function revealInFileManager(absPath) {
   }
 }
 
+async function openWithDefaultApp(absPath) {
+  if (process.platform === 'darwin') {
+    await execFileAsync('open', [absPath], { timeout: 5000 });
+  } else if (process.platform === 'win32') {
+    await execFileAsync('explorer.exe', [absPath], { timeout: 5000 });
+  } else {
+    await execFileAsync('xdg-open', [absPath], { timeout: 5000 });
+  }
+}
+
+async function callConversationService(method, body) {
+  const lsAddr = process.env.ANTIGRAVITY_LS_ADDRESS;
+  const csrf = process.env.ANTIGRAVITY_CSRF_TOKEN;
+  if (!lsAddr || !csrf) {
+    throw new Error('Antigravity language server is unavailable in standalone mode');
+  }
+  const res = await fetch(`http://${lsAddr}/product.v1.ConversationService/${method}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Connect-Protocol-Version': '1',
+      'x-antigravity-csrf-token': csrf,
+    },
+    body: JSON.stringify(body),
+  });
+  const text = await res.text();
+  let json = {};
+  try {
+    json = text ? JSON.parse(text) : {};
+  } catch {
+    // non-JSON response
+  }
+  if (!res.ok) {
+    throw new Error(json?.message || json?.error || text || `HTTP ${res.status}`);
+  }
+  return json;
+}
+
+async function defaultCreateConversation({ sourceConversationId, title, model, prompt }) {
+  let projectId = '';
+  if (sourceConversationId) {
+    try {
+      const conv = await callConversationService('GetConversation', {
+        conversationId: sourceConversationId,
+      });
+      const candidate = conv?.metadata?.projectId || '';
+      if (candidate && candidate !== 'outside-of-project') {
+        projectId = candidate;
+      }
+    } catch {
+      // Optional project inheritance; proceed without projectId.
+    }
+  }
+
+  const reqBody = {
+    title,
+    model: model || 'flash',
+    prompt: [{ text: prompt }],
+  };
+  if (projectId) {
+    reqBody.projectId = projectId;
+  }
+
+  const created = await callConversationService('CreateConversation', reqBody);
+  const newId = created?.conversation?.id || created?.id || '';
+  return { conversationId: newId, projectId };
+}
+
 const HOME_DIR = homedir();
 
 function readConversationTitle(conversationId, overrideAppDataDir) {
@@ -107,7 +202,13 @@ function formatStarDisplayDir(absPath, brainDir) {
   return dir;
 }
 
-export function createHandlers({ appDataDir = null, prefsPath = undefined, starsPath = undefined } = {}) {
+export function createHandlers({
+  appDataDir = null,
+  prefsPath = undefined,
+  starsPath = undefined,
+  openDefaultFn = openWithDefaultApp,
+  createConversationFn = defaultCreateConversation,
+} = {}) {
   const allowedFilesByConv = new Map(); // convId -> Set<absPath>
 
   const resolveConvId = (data, fallbackConvId = '') => {
@@ -159,6 +260,8 @@ export function createHandlers({ appDataDir = null, prefsPath = undefined, stars
       ok: true,
       files: annotated,
       prefs,
+      defaultExcludePatterns: [...DEFAULT_EXCLUDE_PATTERNS],
+      defaultFeishuPrompt: DEFAULT_FEISHU_PROMPT,
       scannedAt: Date.now(),
     };
   };
@@ -208,6 +311,7 @@ export function createHandlers({ appDataDir = null, prefsPath = undefined, stars
       files: filesWithStars,
       prefs,
       defaultExcludePatterns: [...DEFAULT_EXCLUDE_PATTERNS],
+      defaultFeishuPrompt: DEFAULT_FEISHU_PROMPT,
       scannedAt: Date.now(),
     };
   };
@@ -264,6 +368,62 @@ export function createHandlers({ appDataDir = null, prefsPath = undefined, stars
     return { ok: true, path: targetPath };
   };
 
+  const openDefault = async (data, fallbackConvId = '') => {
+    const conversationId = resolveConvId(data, fallbackConvId);
+    const targetPath = String(data?.path || '');
+    if (!isAuthorizedSessionFile(conversationId, targetPath)) {
+      return { status: 403, error: 'File is not part of the active session' };
+    }
+    if (!existsSync(targetPath)) {
+      return { status: 404, error: 'File does not exist on disk' };
+    }
+    const ext = extname(targetPath).toLowerCase();
+    if (BLOCKED_OPEN_EXTS.has(ext)) {
+      return { status: 400, error: `Opening executable or script files (${ext}) is blocked for safety` };
+    }
+    await openDefaultFn(targetPath);
+    return { ok: true, path: targetPath };
+  };
+
+  const convertToFeishu = async (data, fallbackConvId = '') => {
+    const conversationId = resolveConvId(data, fallbackConvId);
+    const targetPath = String(data?.path || '');
+    if (!isAuthorizedSessionFile(conversationId, targetPath)) {
+      return { status: 403, error: 'File is not part of the active session' };
+    }
+    if (!existsSync(targetPath)) {
+      return { status: 404, error: 'File does not exist on disk' };
+    }
+    const prefs = loadPrefs(prefsPath);
+    const template =
+      typeof data?.promptTemplate === 'string' && data.promptTemplate.trim()
+        ? data.promptTemplate
+        : prefs.feishuPromptTemplate;
+    const model =
+      typeof data?.model === 'string' && data.model.trim()
+        ? data.model.trim()
+        : prefs.feishuModel;
+    const label = prefs.feishuActionLabel || '转飞书';
+    const prompt = renderPromptTemplate(template, targetPath);
+    const title = `${label}: ${basename(targetPath)}`;
+
+    const created = await createConversationFn({
+      sourceConversationId: conversationId,
+      title,
+      model,
+      prompt,
+      path: targetPath,
+    });
+    return {
+      ok: true,
+      conversationId: created?.conversationId || '',
+      title,
+      prompt,
+      model,
+      path: targetPath,
+    };
+  };
+
   const toggleStar = async (data, fallbackConvId = '') => {
     const conversationId = resolveConvId(data, fallbackConvId);
     const targetPath = String(data?.path || '');
@@ -280,17 +440,25 @@ export function createHandlers({ appDataDir = null, prefsPath = undefined, stars
   };
 
   return {
-    getHealth: () => ({ ok: true, version: '0.4.0' }),
-    getPrefs: () => ({ ok: true, prefs: loadPrefs(prefsPath), defaultExcludePatterns: [...DEFAULT_EXCLUDE_PATTERNS] }),
+    getHealth: () => ({ ok: true, version: '0.5.0' }),
+    getPrefs: () => ({
+      ok: true,
+      prefs: loadPrefs(prefsPath),
+      defaultExcludePatterns: [...DEFAULT_EXCLUDE_PATTERNS],
+      defaultFeishuPrompt: DEFAULT_FEISHU_PROMPT,
+    }),
     updatePrefs: (data) => ({
       ok: true,
       prefs: savePrefs(data, prefsPath),
       defaultExcludePatterns: [...DEFAULT_EXCLUDE_PATTERNS],
+      defaultFeishuPrompt: DEFAULT_FEISHU_PROMPT,
     }),
     getSessionFiles,
     getStarredFiles,
     previewFile,
     revealFile,
+    openDefault,
+    convertToFeishu,
     toggleStar,
   };
 }
@@ -301,8 +469,16 @@ export async function startStandaloneServer({
   appDataDir = null,
   prefsPath = undefined,
   starsPath = undefined,
+  openDefaultFn = undefined,
+  createConversationFn = undefined,
 } = {}) {
-  const handlers = createHandlers({ appDataDir, prefsPath, starsPath });
+  const handlers = createHandlers({
+    appDataDir,
+    prefsPath,
+    starsPath,
+    ...(openDefaultFn ? { openDefaultFn } : {}),
+    ...(createConversationFn ? { createConversationFn } : {}),
+  });
   const preloadJs = loadFallbackPreloadJs();
 
   const sendJson = (res, payload, status = 200) => {
@@ -381,6 +557,14 @@ export async function startStandaloneServer({
           const result = await handlers.revealFile(data);
           return sendJson(res, result, result.status || 200);
         }
+        if (url.pathname === '/api/open-default' && req.method === 'POST') {
+          const result = await handlers.openDefault(data);
+          return sendJson(res, result, result.status || 200);
+        }
+        if (url.pathname === '/api/convert-feishu' && req.method === 'POST') {
+          const result = await handlers.convertToFeishu(data);
+          return sendJson(res, result, result.status || 200);
+        }
         if (url.pathname === '/api/star' && req.method === 'POST') {
           const result = await handlers.toggleStar(data);
           return sendJson(res, result, result.status || 200);
@@ -456,6 +640,22 @@ async function startWithSidecarSdk() {
     '/api/reveal',
     async (data) => {
       const result = await handlers.revealFile(data, app.config.conversationId);
+      return jsonRes(result, result.status || 200);
+    },
+    'POST'
+  );
+  app.api(
+    '/api/open-default',
+    async (data) => {
+      const result = await handlers.openDefault(data, app.config.conversationId);
+      return jsonRes(result, result.status || 200);
+    },
+    'POST'
+  );
+  app.api(
+    '/api/convert-feishu',
+    async (data) => {
+      const result = await handlers.convertToFeishu(data, app.config.conversationId);
       return jsonRes(result, result.status || 200);
     },
     'POST'

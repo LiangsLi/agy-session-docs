@@ -8,11 +8,13 @@ import test from 'node:test';
 import { annotateGitStatus, clearGitRootCache } from '../sidecars/session-docs/lib/git-status.mjs';
 import {
   DEFAULT_EXCLUDE_PATTERNS,
+  DEFAULT_FEISHU_PROMPT,
   DEFAULT_PREFS,
   loadPrefs,
   matchesExcludePattern,
   normalizeExcludePatterns,
   normalizeExtensions,
+  renderPromptTemplate,
   savePrefs,
 } from '../sidecars/session-docs/lib/prefs.mjs';
 import { clearTranscriptCache, scanSessionFiles } from '../sidecars/session-docs/lib/session-scanner.mjs';
@@ -475,6 +477,122 @@ test('sidebar /starred API: loads only starred files without transcripts, resolv
     ).json();
     assert.equal(afterDel.files.length, 1);
     assert.equal(afterDel.files[0].path, doc1);
+  } finally {
+    await srv.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('actions: open-default (with script guard) and convert-feishu (with customizable prompt)', async () => {
+  const root = makeTempDir('sd-actions-');
+  const token = 'action-token';
+  const convId = '33333333-aaaa-bbbb-cccc-000000000003';
+  const appDataDir = join(root, 'appdata');
+  const logsDir = join(appDataDir, 'brain', convId, '.system_generated', 'logs');
+  mkdirSync(logsDir, { recursive: true });
+
+  const mdDoc = join(root, 'design-spec.md');
+  const shellScript = join(root, 'deploy.sh');
+  const outsideDoc = join(root, 'outside.md');
+  writeFileSync(mdDoc, '# Design Spec\n', 'utf-8');
+  writeFileSync(shellScript, '#!/bin/sh\necho hi\n', 'utf-8');
+  writeFileSync(outsideDoc, '# Outside\n', 'utf-8');
+
+  writeFileSync(
+    join(logsDir, 'transcript.jsonl'),
+    JSON.stringify({
+      type: 'PLANNER_RESPONSE',
+      tool_calls: [
+        { name: 'write_file', args: { Path: mdDoc } },
+        { name: 'write_file', args: { Path: shellScript } },
+      ],
+    }) + '\n',
+    'utf-8'
+  );
+
+  // Unit-check template rendering
+  assert.match(renderPromptTemplate(DEFAULT_FEISHU_PROMPT, mdDoc), new RegExp(mdDoc.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.equal(
+    renderPromptTemplate('请把 {name} 转为飞书文档', mdDoc),
+    `请把 design-spec.md 转为飞书文档\n\n目标文档路径：${mdDoc}`
+  );
+
+  const opened = [];
+  const createdConvs = [];
+  const srv = await startStandaloneServer({
+    port: 0,
+    token,
+    appDataDir,
+    prefsPath: join(root, 'prefs.json'),
+    starsPath: join(root, 'stars.json'),
+    openDefaultFn: async (p) => { opened.push(p); },
+    createConversationFn: async (opts) => {
+      createdConvs.push(opts);
+      return { conversationId: 'new-conv-feishu-001', projectId: '' };
+    },
+  });
+
+  try {
+    const base = `http://127.0.0.1:${srv.port}`;
+    const headers = { 'Content-Type': 'application/json', 'X-Sidecar-Token': token };
+
+    // 1. Open valid markdown doc with system default app
+    const openOk = await fetch(`${base}/api/open-default`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ conversationId: convId, path: mdDoc }),
+    });
+    assert.equal(openOk.status, 200);
+    assert.deepEqual(opened, [mdDoc]);
+
+    // 2. Block executable script (.sh)
+    const openScript = await fetch(`${base}/api/open-default`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ conversationId: convId, path: shellScript }),
+    });
+    assert.equal(openScript.status, 400);
+
+    // 3. Reject external file
+    const openDeny = await fetch(`${base}/api/open-default`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ conversationId: convId, path: outsideDoc }),
+    });
+    assert.equal(openDeny.status, 403);
+
+    // 4. Customize Feishu prompt & model in prefs, then invoke convert-feishu
+    const prefRes = await fetch(`${base}/api/prefs`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        feishuActionLabel: '同步飞书',
+        feishuPromptTemplate: '转换 {name} ({path}) 到产品文件夹',
+        feishuModel: 'pro',
+      }),
+    });
+    assert.equal(prefRes.status, 200);
+
+    const convRes = await fetch(`${base}/api/convert-feishu`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ conversationId: convId, path: mdDoc }),
+    });
+    assert.equal(convRes.status, 200);
+    const convJson = await convRes.json();
+    assert.equal(convJson.conversationId, 'new-conv-feishu-001');
+    assert.equal(createdConvs.length, 1);
+    assert.equal(createdConvs[0].title, '同步飞书: design-spec.md');
+    assert.equal(createdConvs[0].model, 'pro');
+    assert.equal(createdConvs[0].prompt, `转换 design-spec.md (${mdDoc}) 到产品文件夹`);
+
+    // 5. Reject convert-feishu on unauthorized file
+    const convDeny = await fetch(`${base}/api/convert-feishu`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ conversationId: convId, path: outsideDoc }),
+    });
+    assert.equal(convDeny.status, 403);
   } finally {
     await srv.close();
     rmSync(root, { recursive: true, force: true });
